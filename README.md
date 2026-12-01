@@ -24,3 +24,6 @@ Integrated month navigation, four-category legend, compact week rows, and an exp
 
 ## v0.8 focused polish and local suggestions
 Today keeps one animated timer. The existing limit hint can show an optional minute split, not a schedule. No advice outside a planned shift, on leave, during an active pause, with less than 10 minutes left, or without usable budget. Suggestions never exceed 10 minutes per pause or remaining budget; a conservative capacity heuristic avoids cramming. No inference about unrecorded lunches, no notifications, no requirement to spend the full allowance. Recent completed recorded days receive triple weight versus earlier eligible days; context-specific learning requires 3 days and 5 eligible 1–10 minute sessions. Actual reported averages retain outliers. Insights labels recent cross-month trends separately. Calendar selection survives month navigation and previews the intended color. No storage format change.
+
+### Calendar density refinement
+Brand header appears only on Today. Calendar uses the full content width without a surrounding card. Week ranges are inferred from the visible dates, with accessible names retained; the shift selector and bulk action remain directly reachable. Calendar help is collapsed by default. No changes to model, storage or advice logic.

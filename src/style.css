@@ -87,3 +87,25 @@ main.secondary-page{padding-top:calc(8px + env(safe-area-inset-top))}.secondary-
 @media(prefers-reduced-motion:reduce){.ring .progress{transition:none!important}}
 
 .rhythm-context{border-top:1px solid var(--line);margin-top:12px;padding-bottom:0}.rhythm-context strong{font-size:20px}
+
+/* Calendar density pass: full-width month, no outer card or repeated week range. */
+main.shifts-page{padding-inline:12px;padding-top:calc(4px + env(safe-area-inset-top))}
+main.secondary-page:not(.has-timer-dock){padding-bottom:calc(68px + env(safe-area-inset-bottom))}
+.calendar-panel{padding:0 0 4px;background:transparent;border:0;border-radius:0;margin:0}
+.calendar-panel .monthbar{margin:0;padding:0;min-height:44px;border-bottom:0}
+.calendar-panel .monthbar h2{font-size:18px}.calendar-panel .monthbar .iconbtn{flex:0 0 44px}
+.calendar-overview{padding:2px 3px;gap:6px}.calendar-overview strong{font-size:13px}.calendar-overview .muted{font-size:11px;line-height:1.3}
+.calendar-mode-toggle{padding:4px 8px;min-height:44px;font-size:12px;background:transparent;border:1px solid var(--line);border-radius:11px}
+.calendar-legend{margin:4px 3px 4px;gap:4px 10px;font-size:11px;line-height:1.35}.calendar-legend .dot{width:7px;height:7px}
+.calendar-panel .days{gap:4px}.calendar-panel .weekday{padding:2px 0 4px;font-size:11px}
+.calendar-panel .week{padding:2px 0 4px;border-top:1px solid var(--line)}
+.calendar-panel .weekhead{gap:4px;margin:0 0 2px;min-height:44px}
+.calendar-panel .weekhead select{background:transparent;min-height:44px;padding:4px 8px;font-size:12px;border:0;border-radius:8px;color:var(--muted)}
+.calendar-panel .weekhead .smallbtn{min-width:44px;min-height:44px;padding:4px;color:var(--accent-text)}
+.calendar-panel .day{min-height:44px;gap:1px;border-radius:9px;font-size:14px}
+.calendar-panel .day svg{width:15px;height:15px}
+.calendar-panel .day[data-s='0']:not([data-absence]):not(.picked){background:var(--paper)}
+.calendar-panel .day.today{outline-offset:1px}
+.calendar-help{font-size:11px;color:var(--muted);margin:2px 3px 0}.calendar-help summary{min-height:44px;display:flex;align-items:center;cursor:pointer;gap:6px}.calendar-help summary::before{content:'ⓘ';font-size:13px}.calendar-help p{font-size:11px;padding:0 0 8px;line-height:1.4}
+@media(min-height:780px){.calendar-panel .week{padding:4px 0 6px}}
+@media(max-width:350px){main.shifts-page{padding-inline:8px}.calendar-panel .days{gap:3px}.calendar-legend{gap:4px 7px;font-size:10px}}
