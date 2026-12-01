@@ -1,0 +1,6 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {KEY,initial,toggle} from '../src/model';import {BACKUP_KEY,persistChange} from '../src/reliability';
+function fake(raw:string|null){const m=new Map<string,string>();if(raw!==null)m.set(KEY,raw);return {getItem:(k:string)=>m.get(k)??null,setItem:(k:string,v:string)=>{m.set(k,v)}}}
+test('successful mutation retains exact previous snapshot',()=>{const raw=JSON.stringify({...initial(),extra:'keep'}),s=fake(raw);const next=persistChange(s,x=>toggle(x,1000));assert.equal(s.getItem(BACKUP_KEY),raw);assert.equal(JSON.parse(s.getItem(KEY)!).extra,'keep');assert.equal(next.active?.start,1000)});
+test('corrupt data never overwritten',()=>{const s=fake('{broken');assert.throws(()=>persistChange(s,x=>toggle(x,1000)));assert.equal(s.getItem(KEY),'{broken');assert.equal(s.getItem(BACKUP_KEY),null)});
+test('no-op does not rewrite existing data',()=>{const raw=JSON.stringify(initial(),null,2),s=fake(raw);persistChange(s,x=>x);assert.equal(s.getItem(KEY),raw);assert.equal(s.getItem(BACKUP_KEY),null)});
+test('failed primary save leaves original intact',()=>{const raw=JSON.stringify(initial()),s=fake(raw);const store={...s,setItem:(k:string,v:string)=>{if(k===KEY)throw Error('quota');s.setItem(k,v)}};assert.throws(()=>persistChange(store,x=>toggle(x,1000)));assert.equal(s.getItem(KEY),raw)});

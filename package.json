@@ -1,12 +1,12 @@
 {
   "name": "break",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "test": "tsx --test tests/*.test.ts",
-    "build": "npm run test && tsc --noEmit && vite build",
+    "build": "npm run test && tsc --noEmit && vite build && node scripts/build-sw.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
