@@ -9,3 +9,6 @@ Build generates a versioned service worker that precaches the entire static app 
 
 ## v0.4 audit
 Current day's unused budget is provisional, not earned reserve. Projection includes the remaining allowance for today. Countdown is derived from the earliest deadline. Import merges missing logs and planning, preserves local shift choices and rejects conflicting/overlapping logs or active timers. No cloud synchronization; Safari and standalone may have separate stores. The UI is more compact, with a bottom-aligned dialog, contrast improvements and selectable graph days. Physical iPhone tests remain open.
+
+## v0.5 interaction
+Base UI Drawer for sheets, NumberFlow for minute/second digits, Sonner for explicit successful-save feedback. One timer action in the fixed bottom zone (also on other tabs while active). Existing local storage and model logic are unchanged. Session overruns marked in history, deletion requires confirmation. No haptic workaround, no new backend.
