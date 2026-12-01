@@ -51,3 +51,6 @@ main.today-page{padding-top:calc(6px + env(safe-area-inset-top));padding-inline:
 
 /* Calm timing: one animated focal point; context is stable minute-level text. */
 .work-cell strong{font-size:clamp(20px,5.3vw,25px);font-weight:550;letter-spacing:-.45px;font-variant-numeric:tabular-nums}.work-cell .work-paused{color:var(--muted);font-size:20px}.dock-action.running.centered{justify-content:center}.compact-hero .ring .progress{transition:stroke-dashoffset .24s ease-out,stroke .18s ease-out}.time-digits number-flow-react{--number-flow-char-height:1em}
+
+/* Four evenly sized navigation actions; settings opens a sheet, not a new page. */
+.bottom-chrome .nav{max-width:480px;margin-inline:auto;gap:0}.bottom-chrome .nav button{width:25%;min-width:0;max-width:120px;padding-inline:0}.bottom-chrome .nav .tab-label{font-size:11px;line-height:1.2}.bottom-chrome .nav-selection{inset:0 2px}@media(max-width:350px){.bottom-chrome .nav{padding-inline:6px}.bottom-chrome .nav .tab-label{font-size:10px}}
