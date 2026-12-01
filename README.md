@@ -18,3 +18,6 @@ Compact unboxed timer, live work counters based on the planned local shift, cond
 
 ### Calm counters
 Only the active pause timer animates individual digits (240 ms); workday counters use static hours/minutes and do not display seconds. The seconds wheel is base 60. No duplicate elapsed timer in the Today action dock. Workday countdown rounds up; elapsed rounds down. Exact timestamps and warning thresholds unchanged.
+
+## v0.7 calendar
+Integrated month navigation, four-category legend, compact week rows, and an explicit multi-select mode for leave/holiday/restore. Absence overlays do not erase shifts; ordinary cycle and bulk operations skip marked days. Absences are excluded from planned working days and reserve, but actual recorded work still counts. Manual marking only, no assumed employer-specific public holiday replacements. Backup import merges optional absence metadata. Existing storage key and historical logs unchanged.

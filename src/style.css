@@ -54,3 +54,24 @@ main.today-page{padding-top:calc(6px + env(safe-area-inset-top));padding-inline:
 
 /* Four evenly sized navigation actions; settings opens a sheet, not a new page. */
 .bottom-chrome .nav{max-width:480px;margin-inline:auto;gap:0}.bottom-chrome .nav button{width:25%;min-width:0;max-width:120px;padding-inline:0}.bottom-chrome .nav .tab-label{font-size:11px;line-height:1.2}.bottom-chrome .nav-selection{inset:0 2px}@media(max-width:350px){.bottom-chrome .nav{padding-inline:6px}.bottom-chrome .nav .tab-label{font-size:10px}}
+
+/* Calendar: integrate month navigation and distinct, non-destructive absence mode. */
+.calendar-panel{padding:0 12px 12px;background:var(--paper);border:1px solid var(--line);border-radius:18px;margin-bottom:12px}
+.calendar-panel .monthbar{margin:0 -4px;padding:8px 0 7px;border-bottom:1px solid var(--line);gap:8px}
+.calendar-panel .monthbar h2{font-size:17px;line-height:1.2;text-align:center}.calendar-panel .monthbar .iconbtn{width:44px;height:44px;background:transparent;border:0}
+.calendar-overview{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0 5px}.calendar-overview strong{font-size:14px}.calendar-overview .muted{font-size:11px}
+.calendar-mode-toggle{display:flex;align-items:center;gap:5px;color:var(--accent-text);font-size:12px;font-weight:650;min-height:44px;padding:5px 8px;border-radius:10px;background:var(--soft);white-space:nowrap}
+.calendar-mode-toggle svg,.absence-options svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.calendar-mode-toggle.chosen{background:transparent;color:var(--muted)}
+.calendar-legend{gap:7px 11px;margin:6px 0 7px;font-size:11px}.calendar-legend span{white-space:nowrap}.calendar-legend .dot{margin-right:4px}
+:root{--leave-bg:#e9dfb9;--leave-ink:#614d16;--holiday-bg:#e6dcef;--holiday-ink:#66428c}
+.leave-dot{background:var(--leave-ink)}.holiday-dot{background:var(--holiday-ink)}
+.day[data-absence="leave"]{background:var(--leave-bg);color:var(--leave-ink)}.day[data-absence="holiday"]{background:var(--holiday-bg);color:var(--holiday-ink)}
+.day.picked{background:var(--soft);color:var(--accent-text);box-shadow:inset 0 0 0 2px var(--accent);outline:0}.day.picked.today{outline:2px solid var(--accent);outline-offset:2px}
+.absence-tools{position:sticky;top:calc(env(safe-area-inset-top) + 4px);z-index:3;background:var(--paper);border:1px solid var(--line);border-radius:13px;padding:7px;margin:4px -3px 8px;box-shadow:0 5px 14px #00000012}
+.absence-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}.absence-options button{display:flex;align-items:center;justify-content:center;gap:4px;font-size:11px;min-height:44px;border-radius:8px;padding:4px;color:var(--muted)}
+.absence-options button[aria-pressed=true]{background:var(--soft);color:var(--accent-text);font-weight:650}
+.absence-confirm{gap:5px;margin-top:3px}.absence-confirm .muted{font-size:11px}.absence-confirm .secondary{min-height:44px;font-size:12px;padding:5px 10px}.absence-confirm .secondary:disabled{opacity:.45}
+.calendar-panel .week{padding:8px 0}.calendar-panel .weekhead{margin-bottom:5px;gap:5px}.calendar-panel .weekhead>strong{font-size:13px;min-width:40px}.calendar-panel .weekhead select{min-height:38px;font-size:12px}.calendar-panel .day{min-height:44px;border-radius:10px}.calendar-panel .weekhead select:disabled{opacity:.55}.calendar-footnote{font-size:11px;padding-top:8px;border-top:1px solid var(--line);line-height:1.4}
+@media(prefers-color-scheme:dark){:root{--leave-bg:#51442c;--leave-ink:#f2d89a;--holiday-bg:#413650;--holiday-ink:#e0c3f6}}
+@media(max-width:350px){.calendar-panel{padding-inline:8px}.calendar-panel .weekhead>strong{min-width:34px;font-size:12px}.calendar-panel .weekhead select{font-size:11px}.calendar-mode-toggle{padding-inline:5px}.absence-options button{gap:3px;font-size:10px}.absence-options svg{width:14px;height:14px}}

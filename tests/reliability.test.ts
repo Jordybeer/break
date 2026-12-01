@@ -11,3 +11,5 @@ test('import rejects conflicts and overlapping sessions',()=>{const log={id:'a',
 test('import restores an active timer unless already completed',()=>{const active={day:'2026-12-01',start:1000};const raw=JSON.stringify({...initial(),active});assert.deepEqual(mergeBackup(initial(),raw).active,active);const completed={...initial(),logs:[{id:'a',...active,end:2000}]};assert.equal(mergeBackup(completed,raw).active,null)});
 
 test('reject non-backup documents and malformed shift dates',()=>{assert.throws(()=>mergeBackup(initial(),'{}'));assert.throws(()=>mergeBackup(initial(),JSON.stringify({...initial(),days:{'2026-02-31':{s:1,shift:'day'}}})));assert.throws(()=>mergeBackup(initial(),JSON.stringify({...initial(),days:{'2026-12-01':{s:3,shift:'day'}}}))) });
+
+test('backup merge retains absence overlays and existing local choice',()=>{const current={...initial(),absences:{'2026-12-01':'leave' as const}};const incoming={...initial(),absences:{'2026-12-01':'holiday','2026-12-25':'holiday'}};const merged=mergeBackup(current,JSON.stringify(incoming));assert.equal(merged.absences?.['2026-12-01'],'leave');assert.equal(merged.absences?.['2026-12-25'],'holiday')});

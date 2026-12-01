@@ -1,10 +1,11 @@
 export const KEY = 'break-local-v1';
 export const LIMIT = 1800, SESSION = 600;
 export type DayState = 1 | 2;
+export type Absence = 'leave' | 'holiday';
 export type Shift = 'day' | 'early' | 'late';
 export type Log = {id:string;day:string;start:number;end:number};
 export type Active = {day:string;start:number};
-export type State = {logs:Log[];active:Active|null;days:Record<string,{s:DayState;shift:Shift}>;weeks:Record<string,Shift>;alerts:string[];goal:number;[key:string]:unknown};
+export type State = {logs:Log[];active:Active|null;days:Record<string,{s:DayState;shift:Shift}>;weeks:Record<string,Shift>;absences?:Record<string,Absence>;alerts:string[];goal:number;[key:string]:unknown};
 export const initial = ():State => ({logs:[],active:null,days:{},weeks:{},alerts:[],goal:30});
 export function parseState(raw:string|null):State {
  if(raw===null)return initial();
@@ -12,6 +13,7 @@ export function parseState(raw:string|null):State {
  if(!v||typeof v!=='object'||Array.isArray(v))throw Error('Ongeldige opslag');
  const s={...initial(),...v} as State;
  if(!Array.isArray(s.logs)||!Array.isArray(s.alerts)||!s.days||typeof s.days!=='object'||Array.isArray(s.days)||!s.weeks||typeof s.weeks!=='object'||Array.isArray(s.weeks))throw Error('Ongeldige opslag');
+ if(s.absences!==undefined&&(!s.absences||typeof s.absences!=='object'||Array.isArray(s.absences)||Object.entries(s.absences).some(([k,v])=>!/^\d{4}-\d{2}-\d{2}$/.test(k)||!Number.isFinite(Date.parse(k+'T12:00:00Z'))||new Date(k+'T12:00:00Z').toISOString().slice(0,10)!==k||(v!=='leave'&&v!=='holiday'))))throw Error('Ongeldige afwezigheden');
  const valid=(x:unknown):x is Active=>!!x&&typeof x==='object'&&typeof (x as Active).day==='string'&&Number.isFinite((x as Active).start);
  if(s.active!==null&&!valid(s.active))throw Error('Ongeldige actieve pauze');
  if(s.logs.some(x=>!valid(x)||typeof x.id!=='string'||!Number.isFinite(x.end)||x.end<x.start))throw Error('Ongeldige historiek');
@@ -28,10 +30,10 @@ export const elapsed=(s:State,now:number)=>s.active?Math.max(0,(now-s.active.sta
 export const sum=(s:State,k:string,now:number,include=true)=>s.logs.filter(x=>x.day===k).reduce((a,x)=>a+Math.max(0,(x.end-x.start)/1000),0)+(include&&s.active?.day===k?elapsed(s,now):0);
 export const monthDays=(d:Date)=>Array.from({length:new Date(d.getFullYear(),d.getMonth()+1,0).getDate()},(_,i)=>datekey(new Date(d.getFullYear(),d.getMonth(),i+1)));
 export function weeksFor(d:Date){const slots:(string|null)[]=Array((new Date(d.getFullYear(),d.getMonth(),1).getDay()+6)%7).fill(null).concat(monthDays(d));while(slots.length%7)slots.push(null);return Array.from({length:slots.length/7},(_,i)=>slots.slice(i*7,i*7+7))}
-export function stats(s:State,d:Date,now:number){const days=monthDays(d),today=datekey(new Date(now)),past=days.filter(k=>k<=today&&(s.days[k]?.s||s.logs.some(x=>x.day===k)||s.active?.day===k)),future=days.filter(k=>k>today&&s.days[k]?.s),total=past.reduce((a,k)=>a+sum(s,k,now),0);return {days,past,future,total,avg:past.length?total/past.length:0,balance:past.length*LIMIT-total}}
+export function stats(s:State,d:Date,now:number){const days=monthDays(d),today=datekey(new Date(now)),past=days.filter(k=>k<=today&&(plannedWorkday(s,k)||s.logs.some(x=>x.day===k)||s.active?.day===k)),future=days.filter(k=>k>today&&plannedWorkday(s,k)),total=past.reduce((a,k)=>a+sum(s,k,now),0);return {days,past,future,total,avg:past.length?total/past.length:0,balance:past.length*LIMIT-total}}
 export function toggle(s:State,now:number):State {if(s.active)return {...s,logs:[...s.logs,{id:crypto.randomUUID?.()??String(now),day:s.active.day,start:s.active.start,end:Math.max(now,s.active.start)}],active:null};return {...s,active:{day:datekey(new Date(now)),start:now},alerts:[]}}
-export function cycle(s:State,k:string,w:string):State{const days={...s.days},n=((days[k]?.s||0)+1)%3;if(n===0)delete days[k];else days[k]={s:n as DayState,shift:s.weeks[w]||'day'};return {...s,days}}
-export function bulk(s:State,keys:string[],w:string):State{const days={...s.days},clear=keys.every(k=>days[k]?.s);for(const k of keys){if(clear)delete days[k];else if(!days[k]?.s)days[k]={s:1,shift:s.weeks[w]||'day'}}return {...s,days}}
+export function cycle(s:State,k:string,w:string):State{if(s.absences?.[k])return s;const days={...s.days},n=((days[k]?.s||0)+1)%3;if(n===0)delete days[k];else days[k]={s:n as DayState,shift:s.weeks[w]||'day'};return {...s,days}}
+export function bulk(s:State,keys:string[],w:string):State{keys=keys.filter(k=>!s.absences?.[k]);if(!keys.length)return s;const days={...s.days},clear=keys.every(k=>days[k]?.s);for(const k of keys){if(clear)delete days[k];else if(!days[k]?.s)days[k]={s:1,shift:s.weeks[w]||'day'}}return {...s,days}}
 export function shiftWeek(s:State,w:string,keys:string[],shift:Shift):State{const days={...s.days};for(const k of keys)if(days[k])days[k]={...days[k],shift};return {...s,days,weeks:{...s.weeks,[w]:shift}}}
 export function compensate(balance:number,n:number){return LIMIT-Math.max(0,-balance)/Math.max(1,n)}
 export function dueAlerts(s:State,now:number){if(!s.active)return [];const e=elapsed(s,now),budget=Math.max(0,LIMIT-sum(s,s.active.day,now,false)),deadline=Math.min(SESSION,budget),daily=budget<SESSION,desc=daily?'daglimiet':'pauzelimiet';return ([['8.5',Math.max(0,deadline-90),'Maximaal 1:30 tot '+desc],['9.5',Math.max(0,deadline-30),'Maximaal 30 seconden tot '+desc],['10',SESSION,'Je pauze is 10 minuten lang'],['budget',budget,'Je dagelijkse pauzebudget is op']] as [string,number,string][]).filter(([id,limit])=>e>=limit&&!s.alerts.includes(id))}
@@ -54,7 +56,7 @@ export function timerStatus(s:State,now:number){
 
 /** Local shift boundaries; no invented shift on an unplanned day. */
 export function workdayStatus(s:State,now:number){
- const day=datekey(new Date(now)),shift=s.days[day]?.shift;
+ const day=datekey(new Date(now)),shift=s.absences?.[day]?undefined:s.days[day]?.shift;
  const times=shift==='early'?['08:00','16:30']:shift==='day'?['08:30','17:00']:shift==='late'?['12:00','20:30']:null;
  const start=times?new Date(day+'T'+times[0]+':00').getTime():null,end=times?new Date(day+'T'+times[1]+':00').getTime():null;
  const phase=!times?'unplanned':now<start!?'before':now>=end!?'done':'working';
@@ -66,3 +68,12 @@ export function workdayStatus(s:State,now:number){
 
 /** Coarse workday display: elapsed floors, countdown ceils. Exact timer untouched. */
 export function workMinutes(seconds:number,remaining=false){const total=Math.max(0,(remaining?Math.ceil:Math.floor)(seconds/60));return total>=60?Math.floor(total/60)+'u '+String(total%60).padStart(2,'0')+'m':total+' min'}
+
+/** Absences overlay the original shift, so removing one restores the plan. */
+export function plannedWorkday(s:State,k:string){return !!s.days[k]?.s&&!s.absences?.[k]}
+export function absenceLabel(kind:Absence|undefined){return kind==='leave'?'Verlofdag':kind==='holiday'?'Feestdag':null}
+export function setAbsence(s:State,keys:string[],kind:Absence|null):State{
+ const absences={...s.absences};let changed=false;
+ for(const k of keys){if(kind){if(absences[k]!==kind){absences[k]=kind;changed=true}}else if(absences[k]){delete absences[k];changed=true}}
+ return changed?{...s,absences}:s;
+}

@@ -51,5 +51,5 @@ export function mergeBackup(current:State,raw:string):State {
  const active=open[0]??null;
  if(active&&logs.some(x=>x.end>active.start))throw Error('Actieve timer overlapt historiek. Geen gegevens gewijzigd.');
  const alerts=active?(current.active?.start===active.start?current.alerts:incoming.alerts):[];
- return {...incoming,...current,logs,active,alerts,days:{...incoming.days,...current.days},weeks:{...incoming.weeks,...current.weeks}};
+ return {...incoming,...current,logs,active,alerts,days:{...incoming.days,...current.days},weeks:{...incoming.weeks,...current.weeks},...(incoming.absences||current.absences?{absences:{...incoming.absences,...current.absences}}:{})};
 }
