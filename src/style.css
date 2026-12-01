@@ -75,3 +75,13 @@ main.today-page{padding-top:calc(6px + env(safe-area-inset-top));padding-inline:
 .calendar-panel .week{padding:8px 0}.calendar-panel .weekhead{margin-bottom:5px;gap:5px}.calendar-panel .weekhead>strong{font-size:13px;min-width:40px}.calendar-panel .weekhead select{min-height:38px;font-size:12px}.calendar-panel .day{min-height:44px;border-radius:10px}.calendar-panel .weekhead select:disabled{opacity:.55}.calendar-footnote{font-size:11px;padding-top:8px;border-top:1px solid var(--line);line-height:1.4}
 @media(prefers-color-scheme:dark){:root{--leave-bg:#51442c;--leave-ink:#f2d89a;--holiday-bg:#413650;--holiday-ink:#e0c3f6}}
 @media(max-width:350px){.calendar-panel{padding-inline:8px}.calendar-panel .weekhead>strong{min-width:34px;font-size:12px}.calendar-panel .weekhead select{font-size:11px}.calendar-mode-toggle{padding-inline:5px}.absence-options button{gap:3px;font-size:10px}.absence-options svg{width:14px;height:14px}}
+
+/* Targeted polish: same visual language, fewer duplicate labels and no new Today card. */
+main.secondary-page{padding-top:calc(8px + env(safe-area-inset-top))}.secondary-page header{margin-bottom:10px}.secondary-page header h1{font-size:27px;line-height:1.2}
+.hero-hint{min-height:1.3em;font-size:11px;max-width:100%;text-wrap:balance}.metric-debt{grid-column:1/-1;font-size:11px;border-top:1px solid var(--line);padding-top:5px;text-align:left}.compact-metrics .metric-debt{margin-top:0}
+.day.picked{box-shadow:inset 0 0 0 2px var(--accent);outline:1px solid var(--accent);outline-offset:1px}
+.day.picked[data-preview="leave"]{background:var(--leave-bg);color:var(--leave-ink);box-shadow:inset 0 0 0 2px var(--leave-ink);outline-color:var(--leave-ink)}
+.day.picked[data-preview="holiday"]{background:var(--holiday-bg);color:var(--holiday-ink);box-shadow:inset 0 0 0 2px var(--holiday-ink);outline-color:var(--holiday-ink)}
+.day.picked[data-preview="restore"][data-s="1"]{background:var(--accent);color:white}.day.picked[data-preview="restore"][data-s="2"]{background:var(--office);color:white}.day.picked[data-preview="restore"][data-s="0"]{background:var(--bg);color:var(--muted)}
+.rhythm-insight h2{margin:0;font-size:16px}.rhythm-insight .row>.muted{font-size:11px;text-align:right}.rhythm-pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px 0}.rhythm-pair>div+div{border-left:1px solid var(--line);padding-left:12px}.rhythm-pair strong{display:block;font-size:22px;font-variant-numeric:tabular-nums;letter-spacing:-.4px}.rhythm-pair .muted,.rhythm-insight>p{font-size:12px}
+@media(prefers-reduced-motion:reduce){.ring .progress{transition:none!important}}
