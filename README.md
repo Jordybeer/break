@@ -12,3 +12,6 @@ Current day's unused budget is provisional, not earned reserve. Projection inclu
 
 ## v0.5 interaction
 Base UI Drawer for sheets, NumberFlow for minute/second digits, Sonner for explicit successful-save feedback. One timer action in the fixed bottom zone (also on other tabs while active). Existing local storage and model logic are unchanged. Session overruns marked in history, deletion requires confirmation. No haptic workaround, no new backend.
+
+## v0.6 Today
+Compact unboxed timer, live work counters based on the planned local shift, condensed metrics, latest break and a separate history sheet. Fixed timer action is retained, with a shorter bottom chrome. The wake-lock toggle is now in settings. Normal portrait viewports target no page scrolling; short/zoomed screens and exceptional states may scroll rather than hide actions. No storage migration.

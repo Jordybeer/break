@@ -51,3 +51,15 @@ export function timerStatus(s:State,now:number){
  const left=Math.min(SESSION-e,remaining),urgent=!!s.active&&left<=90,over=!!s.active?left<=0:remaining<0;
  return {remaining,e,left,urgent,over,displayLeft:Math.ceil(Math.max(0,left))};
 }
+
+/** Local shift boundaries; no invented shift on an unplanned day. */
+export function workdayStatus(s:State,now:number){
+ const day=datekey(new Date(now)),shift=s.days[day]?.shift;
+ const times=shift==='early'?['08:00','16:30']:shift==='day'?['08:30','17:00']:shift==='late'?['12:00','20:30']:null;
+ const start=times?new Date(day+'T'+times[0]+':00').getTime():null,end=times?new Date(day+'T'+times[1]+':00').getTime():null;
+ const phase=!times?'unplanned':now<start!?'before':now>=end!?'done':'working';
+ const last=s.logs.filter(x=>x.day===day&&x.end<=now).reduce((max,x)=>Math.max(max,x.end),0);
+ const anchor=last?Math.max(last,start??last):start;
+ const since=anchor===null||phase==='before'?null:Math.max(0,(Math.min(now,end??now)-anchor)/1000);
+ return {phase,since,sinceLabel:last?'Sinds laatste pauze':'Sinds shiftstart',remaining:phase==='before'?(start!-now)/1000:phase==='working'?(end!-now)/1000:null,endLabel:times?.[1]??null};
+}
