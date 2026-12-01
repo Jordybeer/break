@@ -1,0 +1,38 @@
+export const KEY = 'break-local-v1';
+export const LIMIT = 1800, SESSION = 600;
+export type DayState = 1 | 2;
+export type Shift = 'day' | 'early' | 'late';
+export type Log = {id:string;day:string;start:number;end:number};
+export type Active = {day:string;start:number};
+export type State = {logs:Log[];active:Active|null;days:Record<string,{s:DayState;shift:Shift}>;weeks:Record<string,Shift>;alerts:string[];goal:number;[key:string]:unknown};
+export const initial = ():State => ({logs:[],active:null,days:{},weeks:{},alerts:[],goal:30});
+export function parseState(raw:string|null):State {
+ if(raw===null)return initial();
+ const v=JSON.parse(raw);
+ if(!v||typeof v!=='object'||Array.isArray(v))throw Error('Ongeldige opslag');
+ const s={...initial(),...v} as State;
+ if(!Array.isArray(s.logs)||!Array.isArray(s.alerts)||!s.days||typeof s.days!=='object'||Array.isArray(s.days)||!s.weeks||typeof s.weeks!=='object'||Array.isArray(s.weeks))throw Error('Ongeldige opslag');
+ const valid=(x:unknown):x is Active=>!!x&&typeof x==='object'&&typeof (x as Active).day==='string'&&Number.isFinite((x as Active).start);
+ if(s.active!==null&&!valid(s.active))throw Error('Ongeldige actieve pauze');
+ if(s.logs.some(x=>!valid(x)||typeof x.id!=='string'||!Number.isFinite(x.end)||x.end<x.start))throw Error('Ongeldige historiek');
+ return s;
+}
+export const fmt=(n:number)=>{const x=Math.max(0,Math.floor(n));return String(Math.floor(x/60)).padStart(2,'0')+':'+String(x%60).padStart(2,'0')};
+export const signed=(n:number)=>n<0?'+'+fmt(-n):fmt(n);
+export const datekey=(d:Date)=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+export const dateOf=(k:string)=>new Date(k+'T12:00:00');
+export const clock=(t:number)=>new Date(t).toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+export const localTime=(t:number)=>{const d=new Date(t);return [d.getHours(),d.getMinutes(),d.getSeconds()].map(x=>String(x).padStart(2,'0')).join(':')};
+export const presets:Record<Shift,string>={day:'Dag · 08:30–17:00',early:'Vroege · 08:00–16:30',late:'Late · 12:00–20:30'};
+export const elapsed=(s:State,now:number)=>s.active?Math.max(0,(now-s.active.start)/1000):0;
+export const sum=(s:State,k:string,now:number,include=true)=>s.logs.filter(x=>x.day===k).reduce((a,x)=>a+Math.max(0,(x.end-x.start)/1000),0)+(include&&s.active?.day===k?elapsed(s,now):0);
+export const monthDays=(d:Date)=>Array.from({length:new Date(d.getFullYear(),d.getMonth()+1,0).getDate()},(_,i)=>datekey(new Date(d.getFullYear(),d.getMonth(),i+1)));
+export function weeksFor(d:Date){const slots:(string|null)[]=Array((new Date(d.getFullYear(),d.getMonth(),1).getDay()+6)%7).fill(null).concat(monthDays(d));while(slots.length%7)slots.push(null);return Array.from({length:slots.length/7},(_,i)=>slots.slice(i*7,i*7+7))}
+export function stats(s:State,d:Date,now:number){const days=monthDays(d),today=datekey(new Date(now)),past=days.filter(k=>k<=today&&(s.days[k]?.s||s.logs.some(x=>x.day===k)||s.active?.day===k)),future=days.filter(k=>k>today&&s.days[k]?.s),total=past.reduce((a,k)=>a+sum(s,k,now),0);return {days,past,future,total,avg:past.length?total/past.length:0,balance:past.length*LIMIT-total}}
+export function toggle(s:State,now:number):State {if(s.active)return {...s,logs:[...s.logs,{id:crypto.randomUUID?.()??String(now),day:s.active.day,start:s.active.start,end:Math.max(now,s.active.start)}],active:null};return {...s,active:{day:datekey(new Date(now)),start:now},alerts:[]}}
+export function cycle(s:State,k:string,w:string):State{const days={...s.days},n=((days[k]?.s||0)+1)%3;if(n===0)delete days[k];else days[k]={s:n as DayState,shift:s.weeks[w]||'day'};return {...s,days}}
+export function bulk(s:State,keys:string[],w:string):State{const days={...s.days},clear=keys.every(k=>days[k]?.s);for(const k of keys){if(clear)delete days[k];else if(!days[k]?.s)days[k]={s:1,shift:s.weeks[w]||'day'}}return {...s,days}}
+export function shiftWeek(s:State,w:string,keys:string[],shift:Shift):State{const days={...s.days};for(const k of keys)if(days[k])days[k]={...days[k],shift};return {...s,days,weeks:{...s.weeks,[w]:shift}}}
+export function compensate(balance:number,n:number){return LIMIT-Math.max(0,-balance)/Math.max(1,n)}
+export function dueAlerts(s:State,now:number){if(!s.active)return [];const e=elapsed(s,now),before=sum(s,s.active.day,now,false);return ([['8.5',510,'Nog 1:30 tot 10 minuten'],['9.5',570,'Nog 30 seconden'],['10',600,'Je pauze is 10 minuten lang'],['budget',Math.max(0,LIMIT-before),'Je dagelijkse pauzebudget is op']] as [string,number,string][]).filter(([id,limit])=>e>=limit&&!s.alerts.includes(id))}
+export function validLog(s:State,log:Log,now:number){return Number.isFinite(log.start)&&Number.isFinite(log.end)&&log.end>log.start&&log.end<=now&&!s.logs.some(x=>x.id!==log.id&&log.start<x.end&&log.end>x.start)&&!(s.active&&log.end>s.active.start)}
