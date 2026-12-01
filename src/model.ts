@@ -36,3 +36,18 @@ export function shiftWeek(s:State,w:string,keys:string[],shift:Shift):State{cons
 export function compensate(balance:number,n:number){return LIMIT-Math.max(0,-balance)/Math.max(1,n)}
 export function dueAlerts(s:State,now:number){if(!s.active)return [];const e=elapsed(s,now),before=sum(s,s.active.day,now,false);return ([['8.5',510,'Nog 1:30 tot 10 minuten'],['9.5',570,'Nog 30 seconden'],['10',600,'Je pauze is 10 minuten lang'],['budget',Math.max(0,LIMIT-before),'Je dagelijkse pauzebudget is op']] as [string,number,string][]).filter(([id,limit])=>e>=limit&&!s.alerts.includes(id))}
 export function validLog(s:State,log:Log,now:number){return Number.isFinite(log.start)&&Number.isFinite(log.end)&&log.end>log.start&&log.end<=now&&!s.logs.some(x=>x.id!==log.id&&log.start<x.end&&log.end>x.start)&&!(s.active&&log.end>s.active.start)}
+
+/** Today's unused allowance is not earned reserve. Today's excess counts immediately. */
+export function budgetSummary(s:State,month:Date,now:number){
+ const st=stats(s,month,now),today=datekey(new Date(now)),open=st.past.includes(today),used=open?sum(s,today,now):0;
+ const settled=st.past.filter(k=>k!==today),closedBalance=settled.reduce((a,k)=>a+LIMIT-sum(s,k,now),0);
+ const balance=closedBalance-Math.max(0,used-LIMIT);
+ const projectedTotal=st.total+st.future.length*LIMIT+(open?Math.max(0,LIMIT-used):0);
+ const count=st.past.length+st.future.length;
+ return {...st,balance,closedBalance,open,project:count?projectedTotal/count:0};
+}
+export function timerStatus(s:State,now:number){
+ const today=datekey(new Date(now)),day=s.active?.day??today,used=sum(s,day,now),e=elapsed(s,now),remaining=LIMIT-used;
+ const left=Math.min(SESSION-e,remaining),urgent=!!s.active&&left<=90,over=!!s.active?left<=0:remaining<0;
+ return {remaining,e,left,urgent,over,displayLeft:Math.ceil(Math.max(0,left))};
+}

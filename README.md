@@ -6,3 +6,6 @@ Storage compatibility: reads and writes the original `break-local-v1` structure 
 
 ## v0.3 reliability
 Build generates a versioned service worker that precaches the entire static app shell. Offline after successful installation; updates are activated explicitly or when all old clients close. No caching of user records, which remain in the original localStorage key. The previous valid snapshot is stored separately when possible and can be exported. Notification permission/test uses service worker notifications where available. Wake lock is opt-in while a timer is active; it may be revoked by iOS. No scheduled push or lock-screen guarantees. Browser data eviction is still possible. Physical iPhone and offline E2E testing remain open.
+
+## v0.4 audit
+Current day's unused budget is provisional, not earned reserve. Projection includes the remaining allowance for today. Countdown is derived from the earliest deadline. Import merges missing logs and planning, preserves local shift choices and rejects conflicting/overlapping logs or active timers. No cloud synchronization; Safari and standalone may have separate stores. The UI is more compact, with a bottom-aligned dialog, contrast improvements and selectable graph days. Physical iPhone tests remain open.

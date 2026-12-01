@@ -28,3 +28,22 @@ export async function prepareOffline(onStatus:(s:string)=>void,onUpdate:(r:Servi
  if(!navigator.serviceWorker.controller){onStatus('Offline voorbereiden…');void navigator.serviceWorker.ready.then(ready);}
  }catch{onStatus('Offline installatie niet beschikbaar');}
 }
+
+/** Merge missing records only; conflicts are rejected before any write. */
+export function mergeBackup(current:State,raw:string):State {
+ const incoming=parseState(raw);
+ const logs=[...current.logs];
+ for(const item of incoming.logs){
+  const same=logs.find(x=>x.id===item.id);
+  if(same&&(same.start!==item.start||same.end!==item.end||same.day!==item.day))throw Error('Conflicterende pauzeregistratie. Geen gegevens gewijzigd.');
+  if(same||logs.some(x=>x.start===item.start&&x.end===item.end&&x.day===item.day))continue;
+  if(logs.some(x=>item.start<x.end&&item.end>x.start))throw Error('Overlappende pauzes. Geen gegevens gewijzigd.');
+  logs.push(item);
+ }
+ const open=[current.active,incoming.active].filter((a):a is NonNullable<State['active']>=>a!==null).filter(a=>!logs.some(x=>x.start===a.start&&x.day===a.day));
+ if(open.length>1&&(open[0].start!==open[1].start||open[0].day!==open[1].day))throw Error('Twee verschillende actieve timers. Stop ze eerst in hun eigen app.');
+ const active=open[0]??null;
+ if(active&&logs.some(x=>x.end>active.start))throw Error('Actieve timer overlapt historiek. Geen gegevens gewijzigd.');
+ const alerts=active?(current.active?.start===active.start?current.alerts:incoming.alerts):[];
+ return {...incoming,...current,logs,active,alerts,days:{...incoming.days,...current.days},weeks:{...incoming.weeks,...current.weeks}};
+}
