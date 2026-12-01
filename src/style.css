@@ -109,3 +109,6 @@ main.secondary-page:not(.has-timer-dock){padding-bottom:calc(68px + env(safe-are
 .calendar-help{font-size:11px;color:var(--muted);margin:2px 3px 0}.calendar-help summary{min-height:44px;display:flex;align-items:center;cursor:pointer;gap:6px}.calendar-help summary::before{content:'ⓘ';font-size:13px}.calendar-help p{font-size:11px;padding:0 0 8px;line-height:1.4}
 @media(min-height:780px){.calendar-panel .week{padding:4px 0 6px}}
 @media(max-width:350px){main.shifts-page{padding-inline:8px}.calendar-panel .days{gap:3px}.calendar-legend{gap:4px 7px;font-size:10px}}
+
+/* Zotte: paid Wednesday is a quiet, distinct non-working day, not annual leave. */
+.calendar-panel .day[data-paid-free='true']{background:var(--paper);color:var(--muted);box-shadow:inset 0 0 0 1px var(--line)}.paid-free-mark{font-size:10px;font-weight:650;line-height:15px;letter-spacing:.3px}.calendar-panel .day[data-paid-free='true'].picked{outline-color:var(--accent)}

@@ -27,3 +27,6 @@ Today keeps one animated timer. The existing limit hint can show an optional min
 
 ### Calendar density refinement
 Brand header appears only on Today. Calendar uses the full content width without a surrounding card. Week ranges are inferred from the visible dates, with accessible names retained; the shift selector and bulk action remain directly reachable. Calendar help is collapsed by default. No changes to model, storage or advice logic.
+
+## v0.9 shift presets
+Vroege 08:00–16:30, normale 08:30–17:00, late 13:30–22:00, zotte Mon 10:00–19:00, Tue/Thu/Fri 10:30–19:00, Wed paid free, Sat 08:30–17:00. Preset selection preserves existing day/location choices. The week bulk button uses Mon/Tue/Thu/Fri/Sat for zotte; paid Wednesday overlays but does not delete the previous assignment. Sunday is non-working in zotte. Calendar continues to use existing month-row week keys, so a week straddling a month is edited in each visible part. Paid free days do not accrue reserve without actual recorded work. Backup validation accepts the additional preset; no new dependencies or storage migration.

@@ -1,4 +1,4 @@
-import {LIMIT,SESSION,datekey,sum,workdayStatus,type State} from './model';
+import {LIMIT,SESSION,datekey,sum,workdayStatus,isPaidFree,isZotteSunday,type State} from './model';
 
 /** Completed recorded days only. No inference of lunch or continuous working time.
  * Context-specific learning requires at least 3 days and 5 usable sessions.
@@ -7,7 +7,7 @@ import {LIMIT,SESSION,datekey,sum,workdayStatus,type State} from './model';
 export function pauseTrend(s:State,day:string,context=true){
  const byDay=new Map<string,number[]>();
  for(const l of s.logs){
-  if(l.day>=day||s.absences?.[l.day]||!Number.isFinite(l.start)||!Number.isFinite(l.end))continue;
+  if(l.day>=day||s.absences?.[l.day]||isPaidFree(s,l.day)||isZotteSunday(s,l.day)||!Number.isFinite(l.start)||!Number.isFinite(l.end))continue;
   const seconds=(l.end-l.start)/1000;
   if(seconds<=0)continue;
   const list=byDay.get(l.day)??[];list.push(seconds);byDay.set(l.day,list);

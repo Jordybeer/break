@@ -13,3 +13,5 @@ test('import restores an active timer unless already completed',()=>{const activ
 test('reject non-backup documents and malformed shift dates',()=>{assert.throws(()=>mergeBackup(initial(),'{}'));assert.throws(()=>mergeBackup(initial(),JSON.stringify({...initial(),days:{'2026-02-31':{s:1,shift:'day'}}})));assert.throws(()=>mergeBackup(initial(),JSON.stringify({...initial(),days:{'2026-12-01':{s:3,shift:'day'}}}))) });
 
 test('backup merge retains absence overlays and existing local choice',()=>{const current={...initial(),absences:{'2026-12-01':'leave' as const}};const incoming={...initial(),absences:{'2026-12-01':'holiday','2026-12-25':'holiday'}};const merged=mergeBackup(current,JSON.stringify(incoming));assert.equal(merged.absences?.['2026-12-01'],'leave');assert.equal(merged.absences?.['2026-12-25'],'holiday')});
+
+test('zotte shift round-trips via backup without replacing existing planning',()=>{const incoming={...initial(),weeks:{'2026-12-07':'zotte'},days:{'2026-12-07':{s:1,shift:'zotte'}}};const merged=mergeBackup(initial(),JSON.stringify(incoming));assert.equal(merged.weeks['2026-12-07'],'zotte');assert.equal(merged.days['2026-12-07'].shift,'zotte')});
