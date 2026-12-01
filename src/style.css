@@ -48,3 +48,6 @@ main.today-page{padding-top:calc(6px + env(safe-area-inset-top));padding-inline:
 @media(min-height:780px){main.today-page{padding-top:calc(10px + env(safe-area-inset-top))}.today-layout{gap:10px}.compact-hero .ring{width:180px}.work-grid{padding:12px 0}.compact-metrics{padding:10px}.today-page header{margin-bottom:12px}}
 @media(max-height:650px){main.today-page{padding-top:calc(3px + env(safe-area-inset-top));padding-inline:15px}.today-layout{gap:3px}.compact-hero .ring{width:132px}.work-grid{padding:6px 0}.compact-metrics{padding:6px 8px}.today-layout .shift-summary{min-height:44px}}
 @media(max-width:350px){.work-cell{padding-inline:6px}.work-cell strong{font-size:20px}.compact-metrics .muted{font-size:10px}.timer-dock{padding-inline:12px}}
+
+/* Calm timing: one animated focal point; context is stable minute-level text. */
+.work-cell strong{font-size:clamp(20px,5.3vw,25px);font-weight:550;letter-spacing:-.45px;font-variant-numeric:tabular-nums}.work-cell .work-paused{color:var(--muted);font-size:20px}.dock-action.running.centered{justify-content:center}.compact-hero .ring .progress{transition:stroke-dashoffset .24s ease-out,stroke .18s ease-out}.time-digits number-flow-react{--number-flow-char-height:1em}

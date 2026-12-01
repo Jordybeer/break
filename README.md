@@ -15,3 +15,6 @@ Base UI Drawer for sheets, NumberFlow for minute/second digits, Sonner for expli
 
 ## v0.6 Today
 Compact unboxed timer, live work counters based on the planned local shift, condensed metrics, latest break and a separate history sheet. Fixed timer action is retained, with a shorter bottom chrome. The wake-lock toggle is now in settings. Normal portrait viewports target no page scrolling; short/zoomed screens and exceptional states may scroll rather than hide actions. No storage migration.
+
+### Calm counters
+Only the active pause timer animates individual digits (240 ms); workday counters use static hours/minutes and do not display seconds. The seconds wheel is base 60. No duplicate elapsed timer in the Today action dock. Workday countdown rounds up; elapsed rounds down. Exact timestamps and warning thresholds unchanged.

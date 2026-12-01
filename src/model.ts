@@ -63,3 +63,6 @@ export function workdayStatus(s:State,now:number){
  const since=anchor===null||phase==='before'?null:Math.max(0,(Math.min(now,end??now)-anchor)/1000);
  return {phase,since,sinceLabel:last?'Sinds laatste pauze':'Sinds shiftstart',remaining:phase==='before'?(start!-now)/1000:phase==='working'?(end!-now)/1000:null,endLabel:times?.[1]??null};
 }
+
+/** Coarse workday display: elapsed floors, countdown ceils. Exact timer untouched. */
+export function workMinutes(seconds:number,remaining=false){const total=Math.max(0,(remaining?Math.ceil:Math.floor)(seconds/60));return total>=60?Math.floor(total/60)+'u '+String(total%60).padStart(2,'0')+'m':total+' min'}
