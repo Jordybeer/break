@@ -26,10 +26,10 @@ export function pauseTrend(s:State,day:string,context=true){
  let total=0,weight=0;
  for(const [i,k] of usable.entries()){
   const values=byDay.get(k)!.filter(v=>v>=60&&v<=SESSION);
-  const w=i<5?2:1;
+  const w=i<5?3:1;
   total+=w*values.reduce((a,b)=>a+b,0)/values.length;weight+=w;
  }
- const preference=learned?Math.max(3,Math.min(10,Math.round(total/weight/60))):8;
+ const preference=learned?Math.max(3,Math.min(10,total/weight/60)):8;
  return {preference,learned,contextual,days:chosen.length,samples,recentMean,olderMean,allMean:mean(chosen)};
 }
 export type PauseTrend=ReturnType<typeof pauseTrend>;
