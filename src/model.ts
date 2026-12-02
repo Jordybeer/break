@@ -5,7 +5,12 @@ export type Absence = 'leave' | 'holiday';
 export type Shift = 'day' | 'early' | 'late' | 'zotte';
 export type Log = {id:string;day:string;start:number;end:number};
 export type Active = {day:string;start:number};
-export type State = {logs:Log[];active:Active|null;days:Record<string,{s:DayState;shift:Shift;zotteOnly?:boolean}>;weeks:Record<string,Shift>;absences?:Record<string,Absence>;alerts:string[];goal:number;[key:string]:unknown};
+export const ALERT_LEADS=[300,180,120,90,60,30] as const;
+export const SHIFT_LEADS=[0,5,15,30,60] as const;
+export type NotificationPrefs={leads:number[];session:boolean;budget:boolean;shiftLead:number};
+export const DEFAULT_NOTIFICATIONS:NotificationPrefs={leads:[90,30],session:true,budget:true,shiftLead:0};
+export function notificationPrefs(s:State):NotificationPrefs{return s.notificationPrefs??DEFAULT_NOTIFICATIONS}
+export type State = {logs:Log[];active:Active|null;days:Record<string,{s:DayState;shift:Shift;zotteOnly?:boolean}>;weeks:Record<string,Shift>;absences?:Record<string,Absence>;endOverrides?:Record<string,string|null>;notificationPrefs?:NotificationPrefs;shiftNoticeDay?:string;alerts:string[];goal:number;[key:string]:unknown};
 export const initial = ():State => ({logs:[],active:null,days:{},weeks:{},alerts:[],goal:30});
 export function parseState(raw:string|null):State {
  if(raw===null)return initial();
@@ -14,6 +19,9 @@ export function parseState(raw:string|null):State {
  const s={...initial(),...v} as State;
  if(!Array.isArray(s.logs)||!Array.isArray(s.alerts)||!s.days||typeof s.days!=='object'||Array.isArray(s.days)||!s.weeks||typeof s.weeks!=='object'||Array.isArray(s.weeks))throw Error('Ongeldige opslag');
  if(s.absences!==undefined&&(!s.absences||typeof s.absences!=='object'||Array.isArray(s.absences)||Object.entries(s.absences).some(([k,v])=>!/^\d{4}-\d{2}-\d{2}$/.test(k)||!Number.isFinite(Date.parse(k+'T12:00:00Z'))||new Date(k+'T12:00:00Z').toISOString().slice(0,10)!==k||(v!=='leave'&&v!=='holiday'))))throw Error('Ongeldige afwezigheden');
+ if(s.endOverrides!==undefined&&(!s.endOverrides||typeof s.endOverrides!=='object'||Array.isArray(s.endOverrides)||Object.entries(s.endOverrides).some(([k,v])=>!validDateKey(k)||(v!==null&&!validClock(v)))))throw Error('Ongeldige afwijkende eindtijd');
+ if(s.notificationPrefs!==undefined){const n=s.notificationPrefs;if(!n||!Array.isArray(n.leads)||n.leads.some(v=>!ALERT_LEADS.includes(v as typeof ALERT_LEADS[number]))||new Set(n.leads).size!==n.leads.length||typeof n.session!=='boolean'||typeof n.budget!=='boolean'||!SHIFT_LEADS.includes(n.shiftLead as typeof SHIFT_LEADS[number]))throw Error('Ongeldige meldingsinstellingen')}
+ if(s.shiftNoticeDay!==undefined&&!validDateKey(s.shiftNoticeDay))throw Error('Ongeldige shiftmelding');
  const valid=(x:unknown):x is Active=>!!x&&typeof x==='object'&&typeof (x as Active).day==='string'&&Number.isFinite((x as Active).start);
  if(s.active!==null&&!valid(s.active))throw Error('Ongeldige actieve pauze');
  if(s.logs.some(x=>!valid(x)||typeof x.id!=='string'||!Number.isFinite(x.end)||x.end<x.start))throw Error('Ongeldige historiek');
@@ -23,6 +31,9 @@ export const fmt=(n:number)=>{const x=Math.max(0,Math.floor(n));return String(Ma
 export const signed=(n:number)=>n<0?'+'+fmt(-n):fmt(n);
 export const datekey=(d:Date)=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 export const dateOf=(k:string)=>new Date(k+'T12:00:00');
+function validDateKey(k:unknown):k is string{return typeof k==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(k)&&Number.isFinite(Date.parse(k+'T12:00:00Z'))&&new Date(k+'T12:00:00Z').toISOString().slice(0,10)===k}
+function validClock(v:unknown):v is string{return typeof v==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(v)}
+
 export const clock=(t:number)=>new Date(t).toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
 export const localTime=(t:number)=>{const d=new Date(t);return [d.getHours(),d.getMinutes(),d.getSeconds()].map(x=>String(x).padStart(2,'0')).join(':')};
 export const presets:Record<Shift,string>={day:'Normale · 08:30–17:00',early:'Vroege · 08:00–16:30',late:'Late · 13:30–22:00',zotte:'Zotte · wo vrij, za werk'};
@@ -36,7 +47,20 @@ export function cycle(s:State,k:string,_w:string):State{if(effectiveAbsence(s,k)
 export function bulk(s:State,keys:string[],_w:string):State{keys=keys.filter(k=>!effectiveAbsence(s,k)&&!isPaidFree(s,k)&&!isZotteSunday(s,k));if(!keys.length)return s;const days={...s.days},clear=keys.every(k=>plannedWorkday(s,k));for(const k of keys){if(clear)delete days[k];else if(!plannedWorkday(s,k)){const shift=weekPreset(s,k);days[k]={s:days[k]?.s??1,shift,...(dateOf(k).getDay()===6?{zotteOnly:shift==='zotte'}:{})}}}return {...s,days}}
 export function shiftWeek(s:State,w:string,_keys:string[],shift:Shift):State{const days={...s.days},weeks={...s.weeks};for(const k of wholeWeek(w)){weeks[monthRowKey(k)]=shift;if(days[k]){const old=days[k];days[k]={...old,shift,...(dateOf(k).getDay()===6?{zotteOnly:old.zotteOnly??(old.shift==='zotte')}:{})}}}return {...s,days,weeks}}
 export function compensate(balance:number,n:number){return LIMIT-Math.max(0,-balance)/Math.max(1,n)}
-export function dueAlerts(s:State,now:number){if(!s.active)return [];const e=elapsed(s,now),budget=Math.max(0,LIMIT-sum(s,s.active.day,now,false)),deadline=Math.min(SESSION,budget),daily=budget<SESSION,desc=daily?'daglimiet':'pauzelimiet';return ([['8.5',Math.max(0,deadline-90),'Maximaal 1:30 tot '+desc],['9.5',Math.max(0,deadline-30),'Maximaal 30 seconden tot '+desc],['10',SESSION,'Je pauze is 10 minuten lang'],['budget',budget,'Je dagelijkse pauzebudget is op']] as [string,number,string][]).filter(([id,limit])=>e>=limit&&!s.alerts.includes(id))}
+export function dueAlerts(s:State,now:number){
+ if(!s.active)return [];const e=elapsed(s,now),budget=Math.max(0,LIMIT-sum(s,s.active.day,now,false)),deadline=Math.min(SESSION,budget),daily=budget<SESSION,desc=daily?'daglimiet':'pauzelimiet',prefs=notificationPrefs(s);
+ const alerts:[string,number,string][]=[...prefs.leads].sort((a,b)=>b-a).filter(lead=>lead<deadline||lead===90||lead===30).map(lead=>[lead===90?'8.5':lead===30?'9.5':'lead-'+lead,Math.max(0,deadline-lead), 'Nog '+fmt(Math.ceil(Math.max(0,deadline-e)))+' tot je '+desc+'.']);
+ if(prefs.session)alerts.push(['10',SESSION,'Je pauze heeft de grens van 10 minuten bereikt.']);
+ if(prefs.budget)alerts.push(['budget',budget,'Je dagelijkse pauzebudget van 30 minuten is op.']);
+ return alerts.filter(([id,limit])=>e>=limit&&!s.alerts.includes(id)).sort((a,b)=>a[1]-b[1]);
+}
+export function alertTitle(id:string){return id==='10'?'Pauzelimiet bereikt':id==='budget'?'Dagbudget bereikt':'Bijna terug aan het werk'}
+/** Best-effort once per day; no outdated reminders after the shift. */
+export function dueShiftReminder(s:State,now:number){
+ const day=datekey(new Date(now)),lead=notificationPrefs(s).shiftLead,w=workdayStatus(s,now);
+ if(!lead||s.active||s.shiftNoticeDay===day||w.phase!=='working'||w.remaining===null||w.remaining>lead*60||!w.endLabel)return null;
+ return {day,message:'Nog '+workMinutes(w.remaining,true)+' tot '+w.endLabel+'. Fijne afronding!'};
+}
 export function validLog(s:State,log:Log,now:number){return Number.isFinite(log.start)&&Number.isFinite(log.end)&&log.end>log.start&&log.end<=now&&!s.logs.some(x=>x.id!==log.id&&log.start<x.end&&log.end>x.start)&&!(s.active&&log.end>s.active.start)}
 
 /** Today's unused allowance is not earned reserve. Today's excess counts immediately. */
@@ -57,7 +81,7 @@ export function timerStatus(s:State,now:number){
 /** Local shift boundaries; no invented shift on an unplanned day. */
 export function workdayStatus(s:State,now:number){
  const day=datekey(new Date(now)),shift=plannedWorkday(s,day)?s.days[day]?.shift:undefined;
- const times=shift?shiftTimes(shift,day):null;
+ const times=shift?effectiveShiftTimes(s,day):null;
  const start=times?new Date(day+'T'+times[0]+':00').getTime():null,end=times?new Date(day+'T'+times[1]+':00').getTime():null;
  const phase=!times?'unplanned':now<start!?'before':now>=end!?'done':'working';
  const last=s.logs.filter(x=>x.day===day&&x.end<=now).reduce((max,x)=>Math.max(max,x.end),0);
@@ -104,4 +128,21 @@ export function isPaidFree(s:State,k:string){return weekPreset(s,k)==='zotte'&&d
 export function isZotteSunday(s:State,k:string){return weekPreset(s,k)==='zotte'&&dateOf(k).getDay()===0}
 export function weekWorkKeys(keys:(string|null)[],shift:Shift):string[]{
  return keys.filter((k):k is string=>k!==null).filter(k=>shift==='zotte'?shiftTimes(shift,k)!==null:[1,2,3,4,5].includes(dateOf(k).getDay()));
+}
+
+/** A per-date earlier end is an overlay, independent of the weekly preset. */
+export function effectiveShiftTimes(s:State,k:string):[string,string]|null{
+ if(!plannedWorkday(s,k))return null;
+ const base=shiftTimes(s.days[k].shift,k),end=s.endOverrides?.[k];
+ return base&&end&&end>base[0]&&end<base[1]?[base[0],end]:base;
+}
+export function hasEarlyEnd(s:State,k:string){const times=effectiveShiftTimes(s,k);return !!times&&times[1]===s.endOverrides?.[k]}
+export function setEarlyEnd(s:State,k:string,end:string|null):State{
+ if(end!==null){
+  const base=plannedWorkday(s,k)?shiftTimes(s.days[k].shift,k):null;
+  if(!base||!validClock(end)||end<=base[0]||end>base[1])throw Error('Kies een eindtijd na je shiftstart en uiterlijk op je normale eindtijd.');
+  if(end===base[1])end=null;
+ }
+ if((s.endOverrides?.[k]??null)===end)return s;
+ return {...s,endOverrides:{...s.endOverrides,[k]:end}};
 }
