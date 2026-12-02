@@ -37,7 +37,7 @@ export function mergeBackup(current:State,raw:string):State {
  const incoming=parseState(raw);
  const dateValid=(k:string)=>/^\d{4}-\d{2}-\d{2}$/.test(k)&&Number.isFinite(Date.parse(k+'T12:00:00'))&&new Date(k+'T12:00:00Z').toISOString().slice(0,10)===k;
  const shiftValid=(v:unknown)=>v==='day'||v==='early'||v==='late'||v==='zotte';
- if(incoming.logs.some(x=>!dateValid(x.day)||x.end>Date.now())||(incoming.active&&(!dateValid(incoming.active.day)||incoming.active.start>Date.now()))||Object.entries(incoming.days).some(([k,v])=>!dateValid(k)||!v||![1,2].includes(v.s)||!shiftValid(v.shift))||Object.entries(incoming.weeks).some(([k,v])=>!dateValid(k)||!shiftValid(v))||incoming.alerts.some(x=>typeof x!=='string'))throw Error('Ongeldige datums, shiften of tijden in backup.');
+ if(incoming.logs.some(x=>!dateValid(x.day)||x.end>Date.now())||(incoming.active&&(!dateValid(incoming.active.day)||incoming.active.start>Date.now()))||Object.entries(incoming.days).some(([k,v])=>!dateValid(k)||!v||![1,2].includes(v.s)||!shiftValid(v.shift)||(v.zotteOnly!==undefined&&typeof v.zotteOnly!=='boolean'))||Object.entries(incoming.weeks).some(([k,v])=>!dateValid(k)||!shiftValid(v))||incoming.alerts.some(x=>typeof x!=='string'))throw Error('Ongeldige datums, shiften of tijden in backup.');
  const logs=[...current.logs];
  for(const item of incoming.logs){
   const same=logs.find(x=>x.id===item.id);
