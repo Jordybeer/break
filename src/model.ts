@@ -48,10 +48,10 @@ export function bulk(s:State,keys:string[],_w:string):State{keys=keys.filter(k=>
 export function shiftWeek(s:State,w:string,_keys:string[],shift:Shift):State{const days={...s.days},weeks={...s.weeks};for(const k of wholeWeek(w)){weeks[monthRowKey(k)]=shift;if(days[k]){const old=days[k];days[k]={...old,shift,...(dateOf(k).getDay()===6?{zotteOnly:old.zotteOnly??(old.shift==='zotte')}:{})}}}return {...s,days,weeks}}
 export function compensate(balance:number,n:number){return LIMIT-Math.max(0,-balance)/Math.max(1,n)}
 export function dueAlerts(s:State,now:number){
- if(!s.active)return [];const e=elapsed(s,now),budget=Math.max(0,LIMIT-sum(s,s.active.day,now,false)),deadline=Math.min(SESSION,budget),daily=budget<SESSION,desc=daily?'daglimiet':'pauzelimiet',prefs=notificationPrefs(s);
- const alerts:[string,number,string][]=[...prefs.leads].sort((a,b)=>b-a).filter(lead=>lead<deadline||lead===90||lead===30).map(lead=>[lead===90?'8.5':lead===30?'9.5':'lead-'+lead,Math.max(0,deadline-lead), 'Nog '+alertDuration(Math.ceil(Math.max(0,deadline-e)))+' tot je '+desc+'.']);
- if(prefs.session)alerts.push(['10',SESSION,'Je pauze heeft de grens van 10 minuten bereikt.']);
- if(prefs.budget)alerts.push(['budget',budget,'Je dagelijkse pauzebudget van 30 minuten is op.']);
+ if(!s.active)return [];const e=elapsed(s,now),budget=Math.max(0,LIMIT-sum(s,s.active.day,now,false)),deadline=Math.min(SESSION,budget),daily=budget<SESSION,desc=daily?'30 minuten vandaag':'10 minuten per pauze',prefs=notificationPrefs(s);
+ const alerts:[string,number,string][]=[...prefs.leads].sort((a,b)=>b-a).filter(lead=>lead<deadline||lead===90||lead===30).map(lead=>[lead===90?'8.5':lead===30?'9.5':'lead-'+lead,Math.max(0,deadline-lead), 'Nog '+alertDuration(Math.ceil(Math.max(0,deadline-e)))+' tot '+desc+'.']);
+ if(prefs.session)alerts.push(['10',SESSION,'Je bent nu 10 minuten in pauze.']);
+ if(prefs.budget)alerts.push(['budget',budget,'Je hebt vandaag 30 minuten gepauzeerd.']);
  return alerts.filter(([id,limit])=>e>=limit&&!s.alerts.includes(id)).sort((a,b)=>a[1]-b[1]);
 }
 function alertDuration(seconds:number){const m=Math.floor(seconds/60),r=seconds%60;return [m?m+' min':'',r?r+' sec':''].filter(Boolean).join(' ')||'0 sec'}
@@ -59,12 +59,12 @@ function alertDuration(seconds:number){const m=Math.floor(seconds/60),r=seconds%
 export function currentPauseAlert(s:State,now:number,due:ReturnType<typeof dueAlerts>){
  const last=due.at(-1);return last&&(last[0]==='10'||last[0]==='budget'||timerStatus(s,now).left>0)?last:null;
 }
-export function alertTitle(id:string){return id==='10'?'Pauzelimiet bereikt':id==='budget'?'Dagbudget bereikt':'Bijna terug aan het werk'}
+export function alertTitle(id:string){return id==='10'?'10 minuten gepauzeerd':id==='budget'?'Je 30 minuten zijn op':'Je pauzetijd loopt bijna af'}
 /** Best-effort once per day; no outdated reminders after the shift. */
 export function dueShiftReminder(s:State,now:number){
  const day=datekey(new Date(now)),lead=notificationPrefs(s).shiftLead,w=workdayStatus(s,now);
  if(!lead||s.active||s.shiftNoticeDay===day||w.phase!=='working'||w.remaining===null||w.remaining>lead*60||!w.endLabel)return null;
- return {day,message:'Nog '+workMinutes(w.remaining,true)+' tot '+w.endLabel+'. Fijne afronding!'};
+ return {day,message:'Nog '+workMinutes(w.remaining,true)+' tot '+w.endLabel+'.'};
 }
 export function validLog(s:State,log:Log,now:number){return Number.isFinite(log.start)&&Number.isFinite(log.end)&&log.end>log.start&&log.end<=now&&!s.logs.some(x=>x.id!==log.id&&log.start<x.end&&log.end>x.start)&&!(s.active&&log.end>s.active.start)}
 
@@ -79,8 +79,10 @@ export function budgetSummary(s:State,month:Date,now:number){
 }
 export function timerStatus(s:State,now:number){
  const today=datekey(new Date(now)),day=s.active?.day??today,used=sum(s,day,now),e=elapsed(s,now),remaining=LIMIT-used;
+ const allowance=s.active?Math.max(0,Math.min(SESSION,LIMIT-sum(s,day,now,false))):LIMIT;
  const left=Math.min(SESSION-e,remaining),urgent=!!s.active&&left<=90,over=!!s.active?left<=0:remaining<0;
- return {remaining,e,left,urgent,over,displayLeft:Math.ceil(Math.max(0,left))};
+ const progress=Math.max(0,Math.min(1,s.active?(allowance?e/allowance:1):remaining/LIMIT));
+ return {remaining,e,left,urgent,over,progress,allowance,displayLeft:Math.ceil(Math.max(0,left))};
 }
 
 /** Local shift boundaries; no invented shift on an unplanned day. */
@@ -150,4 +152,25 @@ export function setEarlyEnd(s:State,k:string,end:string|null):State{
  }
  if((s.endOverrides?.[k]??null)===end)return s;
  return {...s,endOverrides:{...s.endOverrides,[k]:end}};
+}
+
+/** Whole-week commands deliberately stop at legacy conflicting month presets until the user chooses one. */
+export function weekAction(s:State,k:string){
+ const all=wholeWeek(k),preset=weekPreset(s,k),conflict=all.some(d=>s.weeks[monthRowKey(d)]!==undefined&&s.weeks[monthRowKey(d)]!==preset);
+ const keys=weekWorkKeys(all,preset).filter(d=>!effectiveAbsence(s,d));
+ return {all,preset,conflict,keys,clear:keys.length>0&&keys.every(d=>plannedWorkday(s,d))};
+}
+export function applyWeekAction(s:State,k:string,clear:boolean):State{
+ const a=weekAction(s,k);
+ if(a.conflict||!a.keys.length||a.clear!==clear)return s;
+ if(clear)return bulk(s,a.keys,k);
+ const synced=shiftWeek(s,k,a.all,a.preset);
+ return bulk(synced,a.keys,k);
+}
+export type ClearedDays=Partial<State['days']>;
+/** Restore only missing entries, without overwriting newer edits or a changed shift. */
+export function restoreClearedDays(s:State,removed:ClearedDays):State{
+ const days={...s.days};let changed=false;
+ for(const [k,v] of Object.entries(removed))if(v&&!days[k]&&weekPreset(s,k)===v.shift&&!isPaidFree(s,k)&&!isZotteSunday(s,k)){days[k]=v;changed=true}
+ return changed?{...s,days}:s;
 }
