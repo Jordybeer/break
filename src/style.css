@@ -259,3 +259,6 @@ main.today-page{--today-gap:8px;padding-top:calc(7px + env(safe-area-inset-top))
 .chart-picker{flex-wrap:wrap;justify-content:flex-start;margin-top:8px}
 .chart-picker select{min-height:44px;max-width:100%;font-size:14px}
 .chart-picker .chart-detail{margin:0}
+
+.active-day-budget{text-align:center}
+.today-history h2.history-title{margin:0}
