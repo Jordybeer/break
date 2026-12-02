@@ -8,11 +8,11 @@ export function persistChange(storage:StorageLike,fn:(s:State)=>State):State {
  if(raw!==null){try{storage.setItem(BACKUP_KEY,raw)}catch{/* primary save still attempted */}}
  storage.setItem(KEY,serialized);return next;
 }
-export async function showAlert(message:string):Promise<boolean>{
+export async function showAlert(message:string,title='break.',tag='break-alert'):Promise<boolean>{
  try{if(!('Notification' in window)||Notification.permission!=='granted')return false;
  const reg='serviceWorker' in navigator?await navigator.serviceWorker.getRegistration():undefined;
- if(reg?.active)await reg.showNotification('break.',{body:message,tag:'break-alert'});
- else new Notification('break.',{body:message,tag:'break-alert'});
+ if(reg?.active)await reg.showNotification(title,{body:message,tag});
+ else new Notification(title,{body:message,tag});
  return true;
  }catch{return false;}
 }
@@ -51,5 +51,5 @@ export function mergeBackup(current:State,raw:string):State {
  const active=open[0]??null;
  if(active&&logs.some(x=>x.end>active.start))throw Error('Actieve timer overlapt historiek. Geen gegevens gewijzigd.');
  const alerts=active?(current.active?.start===active.start?current.alerts:incoming.alerts):[];
- return {...incoming,...current,logs,active,alerts,days:{...incoming.days,...current.days},weeks:{...incoming.weeks,...current.weeks},...(incoming.absences||current.absences?{absences:{...incoming.absences,...current.absences}}:{})};
+ return {...incoming,...current,logs,active,alerts,days:{...incoming.days,...current.days},weeks:{...incoming.weeks,...current.weeks},...(incoming.absences||current.absences?{absences:{...incoming.absences,...current.absences}}:{}),...(incoming.endOverrides||current.endOverrides?{endOverrides:{...incoming.endOverrides,...current.endOverrides}}:{})};
 }
