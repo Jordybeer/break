@@ -156,3 +156,6 @@ button:focus-visible,input:focus-visible,select:focus-visible,.file-label:focus-
 .calendar-panel .day[data-s='1']:not([data-absence]),.calendar-panel .day[data-s='2']:not([data-absence]){border:1px solid transparent}
 @media(prefers-color-scheme:dark){.calendar-panel .day[data-s='1']:not([data-absence]),.calendar-panel .day[data-s='2']:not([data-absence]){border-color:var(--control-border)}.calendar-panel .day.adjacent-day[data-s='1'],.calendar-panel .day.adjacent-day[data-s='2']{border-style:dashed}}
 .calendar-panel .day.adjacent-day{border-style:dashed}.compact-hero .ring-caption.urgent-text{max-width:90%}.hero-hint{min-height:1.4em}
+
+/* One direct lunch row; no extra dashboard card. */
+.today-layout .lunch-summary{min-height:44px;margin-top:calc(-1 * var(--today-gap,8px) + 2px);border-top:1px solid var(--line);border-radius:0}.zotte-time-row{display:contents}.today-layout .hero-hint{font-weight:550}.lunch-summary .shift-summary-action{white-space:nowrap}
