@@ -23,7 +23,7 @@ test('unplanned day with a log can show time since break but not end of work',()
 import {workMinutes} from '../src/model';
 test('workday labels update only at minute boundaries and do not show zero before shift end',()=>{assert.equal(workMinutes(3599),'59 min');assert.equal(workMinutes(3600),'1u 00m');assert.equal(workMinutes(61,true),'2 min');assert.equal(workMinutes(1,true),'1 min');assert.equal(workMinutes(0,true),'0 min');assert.equal(workMinutes(119),'1 min')});
 
-import {plannedWorkday,setAbsence} from '../src/model';
+import {plannedWorkday,setAbsence,leavePeriodDays} from '../src/model';
 test('absence overlays preserve the original shift and do not earn reserve or inflate future workdays',()=>{let s=cycle(initial(),day,day);s=cycle(s,day,day);s=cycle(s,next,day);s=setAbsence(s,[day,next],'leave');assert.equal(s.days[day].s,2);assert.equal(plannedWorkday(s,day),false);assert.equal(stats(s,month,t).past.length,0);assert.equal(stats(s,month,t).future.length,0);assert.equal(budgetSummary(s,month,t+86400000).balance,0);assert.equal(workdayStatus(s,t).remaining,null);assert.equal(cycle(s,day,day),s);assert.equal(bulk(s,[day,next],day),s);s=setAbsence(s,[day],'holiday');assert.equal(s.absences?.[day],'holiday');s=setAbsence(s,[day],null);assert.equal(plannedWorkday(s,day),true);assert.equal(s.days[day].s,2);assert.equal(workdayStatus(s,t).phase,'working')});
 test('existing recorded work on an absence is not erased or hidden from stats',()=>{const s=setAbsence({...initial(),logs:[{id:'one',day,start:t-600000,end:t}]},[day],'holiday');assert.equal(stats(s,month,t).total,600);assert.equal(stats(s,month,t).past.length,1);assert.equal(s.logs.length,1)});
 test('absence metadata survives local roundtrip, invalid values fail safely',()=>{const s=setAbsence(initial(),[day],'leave');assert.deepEqual(parseState(JSON.stringify(s)),s);assert.throws(()=>parseState(JSON.stringify({...s,absences:{[day]:'bad'}})));assert.throws(()=>parseState(JSON.stringify({...s,absences:{'2026-02-31':'leave'}})))});
@@ -109,4 +109,16 @@ test('week fill uses exactly two configured office weekdays only for new workday
  assert.equal(zotteFilled.days[wed],undefined);
  assert.equal(zotteFilled.days[sat].s,2);
  assert.equal(applyWeekAction(setOfficeDays(prefs,null),mon,false).days[tue].s,1);
+});
+
+test('leave periods cross months and skip Sunday, unpaid weekend days and existing holidays',()=>{
+ const mon='2026-12-28',wed='2026-12-30',thu='2026-12-31',fri='2027-01-01',sat='2027-01-02';
+ const start='2026-12-31',end='2027-01-04';
+ const normal=setAbsence(initial(),[fri],'holiday');
+ assert.deepEqual(leavePeriodDays(normal,start,end),[thu,end]);
+ assert.deepEqual(leavePeriodDays(normal,end,start),[thu,end]);
+ const zotte=shiftWeek(normal,mon,[],'zotte');
+ assert.deepEqual(leavePeriodDays(zotte,wed,end),[thu,sat,end]);
+ const assignedSaturday=cycle(normal,sat,mon);
+ assert.deepEqual(leavePeriodDays(assignedSaturday,start,end),[thu,sat,end]);
 });

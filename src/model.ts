@@ -134,6 +134,21 @@ export function setAbsence(s:State,keys:string[],kind:Absence|null):State{
  return changed?{...s,absences}:s;
 }
 
+/** A leave period can be planned before a week is filled. */
+export function leavePeriodDays(s:State,from:string,to=from):string[]{
+ const [start,end]=from<=to?[from,to]:[to,from],date=dateOf(start);
+ const days:string[]=[];
+ const endTime=dateOf(end).getTime();
+ for(;date.getTime()<=endTime;date.setDate(date.getDate()+1)){
+  const key=datekey(date);
+  const weekday=date.getDay();
+  if(weekday===0||isPaidFree(s,key)||effectiveAbsence(s,key)==='holiday')continue;
+  if(weekday===6&&weekPreset(s,key)!=='zotte'&&(!s.days[key]||isDormantSaturday(s,key)))continue;
+  days.push(key);
+ }
+ return days;
+}
+
 /** Preserve legacy month-row keys; explicit week edits synchronize both parts. */
 export function wholeWeek(k:string):string[]{const d=dateOf(k);d.setDate(d.getDate()-(d.getDay()+6)%7);return Array.from({length:7},(_,i)=>{const a=new Date(d);a.setDate(a.getDate()+i);return datekey(a)})}
 export function monthRowKey(k:string){const d=dateOf(k),offset=(d.getDay()+6)%7;return datekey(new Date(d.getFullYear(),d.getMonth(),Math.max(1,d.getDate()-offset)))}
