@@ -186,17 +186,18 @@ export function weekWorkKeys(keys:(string|null)[],shift:Shift,s?:State):string[]
  return keys.filter((k):k is string=>k!==null).filter(k=>shift==='zotte'?shiftTimes(shift,k,s?zotteFreeDay(s,k):3)!==null:[1,2,3,4,5].includes(dateOf(k).getDay()));
 }
 
-/** A per-date earlier end is an overlay, independent of the weekly preset. */
+/** A per-date shift end is an overlay on the planned hours. */
 export function effectiveShiftTimes(s:State,k:string):[string,string]|null{
  if(!plannedWorkday(s,k))return null;
  const base=shiftTimes(s.days[k].shift,k,zotteFreeDay(s,k)),end=s.endOverrides?.[k];
- return base&&end&&end>base[0]&&end<base[1]?[base[0],end]:base;
+ return base&&end&&end>base[0]?[base[0],end]:base;
 }
-export function hasEarlyEnd(s:State,k:string){const times=effectiveShiftTimes(s,k);return !!times&&times[1]===s.endOverrides?.[k]}
-export function setEarlyEnd(s:State,k:string,end:string|null):State{
+export function hasEndOverride(s:State,k:string){const times=effectiveShiftTimes(s,k);return !!times&&times[1]===s.endOverrides?.[k]}
+export function setShiftEnd(s:State,k:string,end:string|null):State{
  if(end!==null){
   const base=plannedWorkday(s,k)?shiftTimes(s.days[k].shift,k,zotteFreeDay(s,k)):null;
-  if(!base||!validClock(end)||end<=base[0]||end>base[1])throw Error('Kies een eindtijd na je shiftstart en uiterlijk op je normale eindtijd.');
+  if(!base)throw Error('Plan eerst een shift voor deze werkdag.');
+  if(!validClock(end)||end<=base[0])throw Error('Kies een eindtijd na '+base[0]+'.');
   if(end===base[1])end=null;
  }
  if((s.endOverrides?.[k]??null)===end)return s;
