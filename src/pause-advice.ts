@@ -96,7 +96,7 @@ export function nextPause(s:State,now:number,trend?:PauseTrend){
   const preferred=round(Math.max(a,anchor+gap*MIN));
   let earliest=Math.max(a,preferred-10*MIN,anchor+45*MIN);
   let latest=Math.min(b-duration*MIN,preferred+10*MIN);
-  if(now>latest&&now>=earliest){const retry=round(now);earliest=retry;latest=Math.min(b-duration*MIN,retry+15*MIN)}
+  if(now>latest&&now>=earliest){const retry=Math.max(a,earliest,Math.floor(now/(5*MIN))*5*MIN);earliest=retry;latest=Math.min(b-duration*MIN,retry+15*MIN)}
   if(latest<earliest||latest<now)continue;
   return {day,anchor,start:earliest,end:latest,duration};
  }
@@ -108,3 +108,14 @@ export function smartPauseReminder(s:State,now:number,advice=nextPause(s,now)){
  return advice;
 }
 export function shortClock(t:number){const d=new Date(t);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}
+
+/** Warn rather than prevent recording an actual pause; unknown lunch is not guessed. */
+export function pauseStartWarning(s:State,now:number){
+ const day=datekey(new Date(now)),shift=effectiveShiftTimes(s,day);
+ if(!shift||workdayStatus(s,now).phase!=='working')return 'Je hebt momenteel geen geplande werktijd.';
+ if(now<timeAt(day,shift[0])+BUFFER)return 'Je shift is nog geen 30 minuten bezig.';
+ if(now>=timeAt(day,shift[1])-BUFFER)return 'Je shift eindigt binnen 30 minuten.';
+ const lunch=lunchTimes(s,day);
+ if(lunch&&now>=lunch[0]-BUFFER&&now<lunch[1]+BUFFER)return 'Je zit in de periode waarin je niet mag pauzeren rond de lunch.';
+ return null;
+}
