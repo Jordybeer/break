@@ -122,3 +122,15 @@ test('leave periods cross months and skip Sunday, unpaid weekend days and existi
  const assignedSaturday=cycle(normal,sat,mon);
  assert.deepEqual(leavePeriodDays(assignedSaturday,start,end),[thu,sat,end]);
 });
+
+test('clearing a partially planned week can be undone without touching leave',()=>{
+ const mon='2026-12-07',tue='2026-12-08';
+ let state=cycle(cycle(initial(),mon,mon),mon,mon);
+ state=setAbsence(cycle(state,tue,mon),[tue],'leave');
+ assert.deepEqual(weekAction(state,mon).scheduled,[mon]);
+ const cleared=applyWeekAction(state,mon,true);
+ assert.equal(cleared.days[mon],undefined);
+ assert.equal(cleared.days[tue].s,1);
+ assert.equal(cleared.absences?.[tue],'leave');
+ assert.deepEqual(restoreClearedDays(cleared,{[mon]:state.days[mon]}).days,state.days);
+});

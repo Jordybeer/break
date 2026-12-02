@@ -219,9 +219,32 @@ main.today-page{--today-gap:8px;padding-top:calc(7px + env(safe-area-inset-top))
 .office-day-actions .smallbtn{color:var(--accent-text)}
 
 .calendar-panel .days{grid-template-columns:repeat(6,minmax(0,1fr))}
-.calendar-panel.show-sunday .days{grid-template-columns:repeat(7,minmax(0,1fr))}
+.calendar-panel.has-week-menu .days{grid-template-columns:repeat(6,minmax(0,1fr)) 44px}
 .calendar-actions{display:flex;flex-shrink:0;gap:6px}
 .calendar-mode-toggle.calendar-leave{background:var(--soft);border-color:transparent}
 .absence-options.leave-options{grid-template-columns:repeat(2,minmax(0,1fr))}
 .absence-options.leave-options button{font-size:13px}
 .absence-confirm .secondary{flex-shrink:0}
+
+.timer-caption{font-size:14px;font-weight:600;line-height:1.35;margin-top:8px}
+.timer-caption.urgent-text{font-variant-numeric:tabular-nums}
+.timer-caption+.hero-hint{margin-top:4px;font-weight:500}
+.calendar-panel .week{padding:5px 0}
+.calendar-panel .day{min-height:50px;font-size:15px;align-self:start}
+.calendar-panel .day svg{width:17px;height:17px}
+.week-menu{display:grid;place-items:center;align-self:start;width:44px;height:50px;color:var(--accent-text);border-radius:9px}
+.week-menu svg{width:20px;height:20px;fill:currentColor}
+.week-menu:is(:focus-visible,:hover){background:var(--soft)}
+.calendar-sunday{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding-top:5px}
+.calendar-sunday .day{width:50px}
+.week-range{font-size:14px}
+#week-shift{width:100%;min-height:44px}
+.week-hours{margin:12px 0}
+.week-hours>div{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:33px;border-bottom:1px solid var(--line);font-size:14px}
+.week-hours dt{text-transform:capitalize}
+.week-hours dd{margin:0;color:var(--muted);font-variant-numeric:tabular-nums}
+.week-menu-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.week-menu-actions .primary,.week-menu-actions .secondary{min-height:44px;font-size:14px;padding:8px}
+.week-menu-actions .week-delete{color:var(--warn);background:var(--bg);border:1px solid var(--line)}
+.week-conflict{margin-top:12px}
+.week-conflict button{margin-top:8px}

@@ -208,12 +208,19 @@ export function weekAction(s:State,k:string){
  const all=wholeWeek(k),presets=storedWeekPresets(s,all),conflict=presets.length>1;
  const preset=storedWeekPreset(s,k)??(presets.length===1?presets[0]:'day');
  const keys=weekWorkKeys(all,preset,s).filter(d=>!effectiveAbsence(s,d));
- return {all,preset,conflict,keys,clear:keys.length>0&&keys.every(d=>plannedWorkday(s,d))};
+ const scheduled=keys.filter(d=>plannedWorkday(s,d));
+ return {all,preset,conflict,keys,scheduled,clear:keys.length>0&&scheduled.length===keys.length};
 }
 export function applyWeekAction(s:State,k:string,clear:boolean):State{
  const a=weekAction(s,k);
- if(a.conflict||!a.keys.length||a.clear!==clear)return s;
- if(clear)return bulk(s,a.keys,k);
+ if(a.conflict||!a.keys.length)return s;
+ if(clear){
+  if(!a.scheduled.length)return s;
+  const days={...s.days};
+  for(const key of a.scheduled)delete days[key];
+  return {...s,days};
+ }
+ if(a.clear)return s;
  const synced=shiftWeek(s,k,a.all,a.preset);
  return a.keys.every(d=>plannedWorkday(synced,d))?synced:bulk(synced,a.keys,k);
 }
