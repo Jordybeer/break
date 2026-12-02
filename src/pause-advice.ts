@@ -1,4 +1,4 @@
-import {LIMIT,SESSION,datekey,sum,workdayStatus,isPaidFree,isZotteSunday,type State} from './model';
+import {LIMIT,SESSION,datekey,sum,workdayStatus,isPaidFree,isZotteSunday,lunchTimes,effectiveShiftTimes,timeAt,notificationPrefs,type State} from './model';
 
 /** Completed recorded days only. No inference of lunch or continuous working time.
  * Context-specific learning requires at least 3 days and 5 usable sessions.
@@ -61,3 +61,49 @@ export function pauseAdvice(s:State,now:number,trend?:PauseTrend){
  const label=[...groups].map(([m,n])=>n===1?String(m):n+' × '+m).join(' + ')+' min';
  return {parts:best,label,learned:pattern.learned,contextual:pattern.contextual};
 }
+
+const MIN=60000, BUFFER=30*MIN;
+export function legalPauseWindows(s:State,day:string):[number,number][]{
+ const shift=effectiveShiftTimes(s,day),lunch=lunchTimes(s,day);
+ if(!shift||!lunch)return [];
+ const start=timeAt(day,shift[0])+BUFFER,end=timeAt(day,shift[1])-BUFFER;
+ return [[start,Math.min(end,lunch[0]-BUFFER)],[Math.max(start,lunch[1]+BUFFER),end]].filter(([a,b])=>b>a) as [number,number][];
+}
+/** Learn intervals only from days with explicitly recorded lunch and shift. Exclude gaps spanning lunch. */
+export function gapPreference(s:State,day:string){
+ const gaps:{gap:number;weight:number}[]=[];
+ const recent=[...new Set(s.logs.filter(l=>l.day<day).map(l=>l.day))].sort().reverse().slice(0,20);
+ for(const [i,d] of recent.entries()){
+  const lunch=lunchTimes(s,d);if(!lunch)continue;
+  const logs=s.logs.filter(l=>l.day===d&&l.end>l.start).sort((a,b)=>a.start-b.start);
+  for(let j=1;j<logs.length;j++){const prev=logs[j-1],next=logs[j],gap=(next.start-prev.end)/MIN;
+   if(gap>=30&&gap<=180&&(next.start<=lunch[0]||prev.end>=lunch[1]))gaps.push({gap,weight:(i<5?3:1)*(s.days[d]?.s===s.days[day]?.s?2:1)});
+  }
+ }
+ return gaps.length>=5?Math.max(60,Math.min(150,gaps.reduce((a,g)=>a+g.gap*g.weight,0)/gaps.reduce((a,g)=>a+g.weight,0))):90;
+}
+export function nextPause(s:State,now:number,trend?:PauseTrend){
+ const day=datekey(new Date(now)),w=workdayStatus(s,now),lunch=lunchTimes(s,day),shift=effectiveShiftTimes(s,day);
+ if(s.active||w.phase!=='working'||!lunch||!shift)return null;
+ const remaining=Math.floor((LIMIT-sum(s,day,now))/60);if(remaining<2)return null;
+ const last=s.logs.filter(l=>l.day===day&&l.end<=now).sort((a,b)=>b.end-a.end)[0];
+ const preference=trend??pauseTrend(s,day),duration=Math.min(10,remaining,Math.max(3,Math.round(preference.preference)));
+ const gap=gapPreference(s,day)+(last?Math.max(-10,Math.min(10,((last.end-last.start)/MIN-7)*2)):0);
+ const round=(t:number)=>Math.ceil(t/(5*MIN))*5*MIN;
+ for(const [a,b] of legalPauseWindows(s,day)){
+  if(b<=now)continue;
+  const afterLunch=a>=lunch[1],anchor=Math.max(timeAt(day,shift[0]),last?.end??0,afterLunch?lunch[1]:0);
+  const preferred=round(Math.max(a,anchor+gap*MIN));
+  const earliest=Math.max(a,preferred-10*MIN,anchor+45*MIN);
+  const latest=Math.min(b-duration*MIN,preferred+10*MIN);
+  if(latest<earliest||latest<now)continue;
+  return {day,anchor,start:earliest,end:latest,duration};
+ }
+ return null;
+}
+export function smartPauseReminder(s:State,now:number,advice=nextPause(s,now)){
+ if(notificationPrefs(s).smart===false||!advice||now<advice.start||now>advice.end)return null;
+ const prev=s.smartNotice;if(prev?.day===advice.day&&(prev.anchor===advice.anchor||now-prev.at<60*MIN))return null;
+ return advice;
+}
+export function shortClock(t:number){const d=new Date(t);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}
