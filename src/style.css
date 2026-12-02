@@ -153,8 +153,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,.file-label:focus-
 @media(max-width:350px){.calendar-panel .weekhead .week-action{font-size:11px;padding-inline:4px}.adjacent-date{font-size:11px}.adjacent-date small{font-size:9px}.today-layout .add-log{font-size:13px}}
 
 .calendar-panel .day[data-s='1']:not([data-absence]),.calendar-panel .day[data-s='2']:not([data-absence]){border:1px solid transparent}
-@media(prefers-color-scheme:dark){.calendar-panel .day[data-s='1']:not([data-absence]),.calendar-panel .day[data-s='2']:not([data-absence]){border-color:var(--control-border)}.calendar-panel .day.adjacent-day[data-s='1'],.calendar-panel .day.adjacent-day[data-s='2']{border-style:dashed}}
-.calendar-panel .day.adjacent-day{border-style:dashed}.compact-hero .ring-caption.urgent-text{max-width:90%}.hero-hint{min-height:1.4em}
+
+.calendar-panel .day.adjacent-day{border-style:dashed;border-color:color-mix(in srgb,currentColor 58%,transparent)}.compact-hero .ring-caption.urgent-text{max-width:90%}.hero-hint{min-height:1.4em}
 
 .today-lunch{margin-top:-6px;border-top:1px solid var(--line)}
 .lunch-summary[aria-expanded=true] .shift-summary-action svg{transform:rotate(90deg)}
@@ -230,25 +230,28 @@ main.today-page{--today-gap:8px;padding-top:calc(7px + env(safe-area-inset-top))
 .calendar-panel .week{padding:5px 0}
 .calendar-panel .day{min-height:50px;font-size:15px;align-self:start}
 .calendar-panel .day svg{width:17px;height:17px}
-.week-menu{display:grid;place-items:center;align-self:start;width:44px;height:50px;color:var(--accent-text);border-radius:9px}
-.week-menu svg{width:20px;height:20px;fill:currentColor}
+.week-menu{display:grid;place-content:center;justify-items:center;align-self:start;width:44px;height:50px;padding:0;color:var(--accent-text);border-radius:9px}.week-menu span{font-size:10px;line-height:1.15;color:var(--muted)}
+.week-menu svg{width:18px;height:18px;fill:currentColor}
 .week-menu:is(:focus-visible,:hover){background:var(--soft)}
 .calendar-sunday{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding-top:5px}
 .calendar-sunday .day{width:50px}
-.week-range{font-size:14px}
-#week-shift{width:100%;min-height:44px}
-.week-hours{margin:12px 0}
-.week-hours>div{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:33px;border-bottom:1px solid var(--line);font-size:14px}
-.week-hours dt{text-transform:capitalize}
+.week-sheet .sheet-heading{margin-bottom:6px}
+.week-sheet .sheet-heading h2{font-size:18px}
+.week-shift-row{border-bottom:1px solid var(--line);padding-bottom:8px}
+.week-shift-row label{margin:0;font-size:14px}
+#week-shift{min-width:120px;max-width:65%;min-height:44px;padding:6px 12px;color:var(--ink);border-color:var(--line)}
+.week-hours{margin:8px 0}
+.week-hours>div{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:30px;font-size:14px}
 .week-hours dd{margin:0;color:var(--muted);font-variant-numeric:tabular-nums}
-.week-menu-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.week-menu-actions .primary,.week-menu-actions .secondary{min-height:44px;font-size:14px;padding:8px}
-.week-menu-actions .week-delete{color:var(--warn);background:var(--bg);border:1px solid var(--line)}
+.week-menu-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;border-top:1px solid var(--line);padding-top:6px}
+.week-menu-actions .smallbtn{padding-inline:0;text-align:left}
+.week-menu-actions .primary{min-height:44px;font-size:14px;padding:8px}
+.week-menu-actions .week-delete{color:var(--warn);margin-left:auto}
+.week-menu-actions .week-edit-toggle{color:var(--accent-text)}
+.week-edit-days{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.week-edit-days .smallbtn{min-width:44px;padding-inline:5px;color:var(--accent-text);background:var(--soft);border-radius:8px;text-transform:capitalize}
 .week-conflict{margin-top:12px}
 .week-conflict button{margin-top:8px}
-
-.week-edit-day{display:flex;align-items:center;gap:6px;min-height:44px;padding:0;color:var(--accent-text);font-variant-numeric:tabular-nums}
-.week-edit-day svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .remove-free-day{margin-top:12px;color:var(--warn)}
 .sheet-backdrop.settings-backdrop{
  --settings-blur:calc(30px * (1 - var(--drawer-swipe-progress,0)));
