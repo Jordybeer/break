@@ -5,7 +5,7 @@ export type Absence = 'leave' | 'holiday';
 export type Shift = 'day' | 'early' | 'late' | 'zotte';
 export type Log = {id:string;day:string;start:number;end:number};
 export type Active = {day:string;start:number};
-export type State = {logs:Log[];active:Active|null;days:Record<string,{s:DayState;shift:Shift}>;weeks:Record<string,Shift>;absences?:Record<string,Absence>;alerts:string[];goal:number;[key:string]:unknown};
+export type State = {logs:Log[];active:Active|null;days:Record<string,{s:DayState;shift:Shift;zotteOnly?:boolean}>;weeks:Record<string,Shift>;absences?:Record<string,Absence>;alerts:string[];goal:number;[key:string]:unknown};
 export const initial = ():State => ({logs:[],active:null,days:{},weeks:{},alerts:[],goal:30});
 export function parseState(raw:string|null):State {
  if(raw===null)return initial();
@@ -32,9 +32,9 @@ export const monthDays=(d:Date)=>Array.from({length:new Date(d.getFullYear(),d.g
 export function weeksFor(d:Date){const slots:(string|null)[]=Array((new Date(d.getFullYear(),d.getMonth(),1).getDay()+6)%7).fill(null).concat(monthDays(d));while(slots.length%7)slots.push(null);return Array.from({length:slots.length/7},(_,i)=>slots.slice(i*7,i*7+7))}
 export function stats(s:State,d:Date,now:number){const days=monthDays(d),today=datekey(new Date(now)),past=days.filter(k=>k<=today&&(plannedWorkday(s,k)||s.logs.some(x=>x.day===k)||s.active?.day===k)),future=days.filter(k=>k>today&&plannedWorkday(s,k)),total=past.reduce((a,k)=>a+sum(s,k,now),0);return {days,past,future,total,avg:past.length?total/past.length:0,balance:past.length*LIMIT-total}}
 export function toggle(s:State,now:number):State {if(s.active)return {...s,logs:[...s.logs,{id:crypto.randomUUID?.()??String(now),day:s.active.day,start:s.active.start,end:Math.max(now,s.active.start)}],active:null};return {...s,active:{day:datekey(new Date(now)),start:now},alerts:[]}}
-export function cycle(s:State,k:string,w:string):State{if(s.absences?.[k]||isPaidFree(s,k)||isZotteSunday(s,k))return s;const days={...s.days},n=((days[k]?.s||0)+1)%3;if(n===0)delete days[k];else days[k]={s:n as DayState,shift:s.weeks[w]||'day'};return {...s,days}}
-export function bulk(s:State,keys:string[],w:string):State{keys=keys.filter(k=>!s.absences?.[k]&&!isPaidFree(s,k)&&!isZotteSunday(s,k));if(!keys.length)return s;const days={...s.days},clear=keys.every(k=>days[k]?.s);for(const k of keys){if(clear)delete days[k];else if(!days[k]?.s)days[k]={s:1,shift:s.weeks[w]||'day'}}return {...s,days}}
-export function shiftWeek(s:State,w:string,keys:string[],shift:Shift):State{const days={...s.days};for(const k of keys)if(days[k])days[k]={...days[k],shift};return {...s,days,weeks:{...s.weeks,[w]:shift}}}
+export function cycle(s:State,k:string,_w:string):State{if(effectiveAbsence(s,k)||isPaidFree(s,k)||isZotteSunday(s,k))return s;const days={...s.days},shift=weekPreset(s,k);if(isDormantSaturday(s,k)){days[k]={s:days[k].s,shift,zotteOnly:false};return {...s,days}}const n=((days[k]?.s||0)+1)%3;if(n===0)delete days[k];else days[k]={...days[k],s:n as DayState,shift,...(dateOf(k).getDay()===6?{zotteOnly:days[k]?.zotteOnly??(shift==='zotte')}:{})};return {...s,days}}
+export function bulk(s:State,keys:string[],_w:string):State{keys=keys.filter(k=>!effectiveAbsence(s,k)&&!isPaidFree(s,k)&&!isZotteSunday(s,k));if(!keys.length)return s;const days={...s.days},clear=keys.every(k=>plannedWorkday(s,k));for(const k of keys){if(clear)delete days[k];else if(!plannedWorkday(s,k)){const shift=weekPreset(s,k);days[k]={s:days[k]?.s??1,shift,...(dateOf(k).getDay()===6?{zotteOnly:shift==='zotte'}:{})}}}return {...s,days}}
+export function shiftWeek(s:State,w:string,_keys:string[],shift:Shift):State{const days={...s.days},weeks={...s.weeks};for(const k of wholeWeek(w)){weeks[monthRowKey(k)]=shift;if(days[k]){const old=days[k];days[k]={...old,shift,...(dateOf(k).getDay()===6?{zotteOnly:old.zotteOnly??(old.shift==='zotte')}:{})}}}return {...s,days,weeks}}
 export function compensate(balance:number,n:number){return LIMIT-Math.max(0,-balance)/Math.max(1,n)}
 export function dueAlerts(s:State,now:number){if(!s.active)return [];const e=elapsed(s,now),budget=Math.max(0,LIMIT-sum(s,s.active.day,now,false)),deadline=Math.min(SESSION,budget),daily=budget<SESSION,desc=daily?'daglimiet':'pauzelimiet';return ([['8.5',Math.max(0,deadline-90),'Maximaal 1:30 tot '+desc],['9.5',Math.max(0,deadline-30),'Maximaal 30 seconden tot '+desc],['10',SESSION,'Je pauze is 10 minuten lang'],['budget',budget,'Je dagelijkse pauzebudget is op']] as [string,number,string][]).filter(([id,limit])=>e>=limit&&!s.alerts.includes(id))}
 export function validLog(s:State,log:Log,now:number){return Number.isFinite(log.start)&&Number.isFinite(log.end)&&log.end>log.start&&log.end<=now&&!s.logs.some(x=>x.id!==log.id&&log.start<x.end&&log.end>x.start)&&!(s.active&&log.end>s.active.start)}
@@ -70,19 +70,24 @@ export function workdayStatus(s:State,now:number){
 export function workMinutes(seconds:number,remaining=false){const total=Math.max(0,(remaining?Math.ceil:Math.floor)(seconds/60));return total>=60?Math.floor(total/60)+'u '+String(total%60).padStart(2,'0')+'m':total+' min'}
 
 /** Absences overlay the original shift, so removing one restores the plan. */
-export function plannedWorkday(s:State,k:string){return !!s.days[k]?.s&&!s.absences?.[k]&&!isPaidFree(s,k)&&!isZotteSunday(s,k)}
+export function plannedWorkday(s:State,k:string){return !!s.days[k]?.s&&!effectiveAbsence(s,k)&&!isPaidFree(s,k)&&!isZotteSunday(s,k)&&!isDormantSaturday(s,k)}
 export function absenceLabel(kind:Absence|undefined){return kind==='leave'?'Verlofdag':kind==='holiday'?'Feestdag':null}
 export function setAbsence(s:State,keys:string[],kind:Absence|null):State{
  const absences={...s.absences};let changed=false;
- for(const k of keys){if(kind){if(absences[k]!==kind){absences[k]=kind;changed=true}}else if(absences[k]){delete absences[k];changed=true}}
+ for(const k of keys){if(kind==='leave'&&isPaidFree(s,k))continue;if(kind){if(absences[k]!==kind){absences[k]=kind;changed=true}}else if(absences[k]){delete absences[k];changed=true}}
  return changed?{...s,absences}:s;
 }
 
-/** Existing calendar week keys are the first visible date in the month row. */
+/** Preserve legacy month-row keys; explicit week edits synchronize both parts. */
+export function wholeWeek(k:string):string[]{const d=dateOf(k);d.setDate(d.getDate()-(d.getDay()+6)%7);return Array.from({length:7},(_,i)=>{const a=new Date(d);a.setDate(a.getDate()+i);return datekey(a)})}
+export function monthRowKey(k:string){const d=dateOf(k),offset=(d.getDay()+6)%7;return datekey(new Date(d.getFullYear(),d.getMonth(),Math.max(1,d.getDate()-offset)))}
 export function weekPreset(s:State,k:string):Shift {
- const d=dateOf(k),offset=(d.getDay()+6)%7,first=datekey(new Date(d.getFullYear(),d.getMonth(),Math.max(1,d.getDate()-offset)));
- return s.weeks[first]??s.days[k]?.shift??'day';
+ return s.weeks[monthRowKey(k)]??s.days[k]?.shift??'day';
 }
+/** Prior leave is retained, but is not consumed on paid-free Wednesday. Explicit holidays stay visible. */
+export function effectiveAbsence(s:State,k:string):Absence|undefined{const a=s.absences?.[k];return a==='leave'&&isPaidFree(s,k)?undefined:a}
+export function isDormantSaturday(s:State,k:string){return dateOf(k).getDay()===6&&!!s.days[k]?.zotteOnly&&weekPreset(s,k)!=='zotte'}
+
 export function shiftTimes(shift:Shift,k:string):[string,string]|null {
  if(shift==='day')return ['08:30','17:00'];
  if(shift==='early')return ['08:00','16:30'];
