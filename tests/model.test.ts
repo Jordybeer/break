@@ -54,6 +54,18 @@ import {weekAction,applyWeekAction,restoreClearedDays} from '../src/model';
 test('whole-week fill includes adjacent-month Saturday and respects absences',()=>{const mon='2026-12-28',sat='2027-01-02';let s=shiftWeek(initial(),mon,[],'zotte');s=cycle(s,mon,mon);s=cycle(s,mon,mon);s=setAbsence(s,['2026-12-29'],'leave');s=applyWeekAction(s,mon,false);assert.equal(s.days[mon].s,2);assert.equal(plannedWorkday(s,sat),true);assert.equal(plannedWorkday(s,'2026-12-29'),false);assert.equal(plannedWorkday(s,'2026-12-30'),false);assert.equal(weekAction(s,'2027-01-01').clear,true);assert.equal(weekAction(s,mon).keys.length,4)});
 test('clear and undo preserve exact work locations and avoid overwriting newer edits',()=>{const mon='2026-12-07',tue='2026-12-08';let s=applyWeekAction(initial(),mon,false);s=cycle(s,tue,mon);const saved={...s.days};s=applyWeekAction(s,mon,true);assert.equal(s.days[tue],undefined);assert.deepEqual(restoreClearedDays(s,saved).days,saved);s=cycle(s,tue,mon);assert.equal(restoreClearedDays(s,saved).days[tue].s,1);s=shiftWeek(s,mon,[],'late');assert.equal(restoreClearedDays(s,saved).days[mon],undefined)});
 test('legacy conflicting split week requires an explicit shift choice before bulk edits',()=>{const s={...initial(),weeks:{'2026-12-28':'zotte' as const,'2027-01-01':'day' as const}};assert.equal(weekAction(s,'2026-12-28').conflict,true);assert.equal(applyWeekAction(s,'2026-12-28',false),s);const aligned=shiftWeek(s,'2026-12-28',[],'zotte');assert.equal(weekAction(aligned,'2027-01-01').conflict,false);assert.equal(plannedWorkday(applyWeekAction(aligned,'2027-01-01',false),'2027-01-02'),true)});
+test('one known legacy shift applies from either month of a split week',()=>{
+ const monday='2026-12-28',friday='2027-01-01';
+ const saved=parseState(JSON.stringify({...initial(),days:{[friday]:{s:2,shift:'late'}}}));
+ assert.equal(weekPreset(saved,monday),'late');
+ assert.equal(weekAction(saved,monday).conflict,false);
+ assert.equal(weekAction(saved,friday).conflict,false);
+ assert.equal(cycle(saved,monday,monday).days[monday].shift,'late');
+ const filled=applyWeekAction(saved,monday,false);
+ assert.deepEqual(filled.days[friday],{s:2,shift:'late'});
+ assert.equal(filled.days[monday].shift,'late');
+ assert.deepEqual(saved.weeks,{});
+});
 test('stopwatch ring reaches full at the earlier daily limit without changing elapsed time',()=>{const s={...toggle(initial(),t),logs:[{id:'one',day,start:t-1700000,end:t}]};const a=timerStatus(s,t+50000);assert.equal(a.e,50);assert.equal(a.allowance,100);assert.equal(a.progress,.5);assert.equal(a.displayLeft,50);assert.equal(timerStatus(s,t+100000).progress,1);assert.equal(timerStatus(s,t+100000).over,true);assert.equal(timerStatus(toggle(initial(),t),t+300000).progress,.5)});
 
 test('legacy early-shift assignments can be restored after clearing without an explicit preset',()=>{const mon='2026-12-07',days=Object.fromEntries(wholeWeek(mon).slice(0,5).map(k=>[k,{s:2 as const,shift:'early' as const}]));const s={...initial(),days};assert.equal(weekAction(s,mon).clear,true);assert.deepEqual(restoreClearedDays(applyWeekAction(s,mon,true),days).days,days)});

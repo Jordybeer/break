@@ -115,8 +115,15 @@ export function setAbsence(s:State,keys:string[],kind:Absence|null):State{
 /** Preserve legacy month-row keys; explicit week edits synchronize both parts. */
 export function wholeWeek(k:string):string[]{const d=dateOf(k);d.setDate(d.getDate()-(d.getDay()+6)%7);return Array.from({length:7},(_,i)=>{const a=new Date(d);a.setDate(a.getDate()+i);return datekey(a)})}
 export function monthRowKey(k:string){const d=dateOf(k),offset=(d.getDay()+6)%7;return datekey(new Date(d.getFullYear(),d.getMonth(),Math.max(1,d.getDate()-offset)))}
+function storedWeekPreset(s:State,k:string):Shift|undefined{return s.weeks[monthRowKey(k)]??s.days[k]?.shift}
+function storedWeekPresets(s:State,keys:string[]){
+ return [...new Set(keys.map(k=>storedWeekPreset(s,k)).filter(preset=>preset!==undefined))];
+}
 export function weekPreset(s:State,k:string):Shift {
- return s.weeks[monthRowKey(k)]??s.days[k]?.shift??'day';
+ const stored=storedWeekPreset(s,k);
+ if(stored!==undefined)return stored;
+ const presets=storedWeekPresets(s,wholeWeek(k));
+ return presets.length===1?presets[0]:'day';
 }
 /** Prior leave is retained, but is not consumed on paid-free Wednesday. Explicit holidays stay visible. */
 export function effectiveAbsence(s:State,k:string):Absence|undefined{const a=s.absences?.[k];return a==='leave'&&isPaidFree(s,k)?undefined:a}
@@ -161,7 +168,8 @@ export function setEarlyEnd(s:State,k:string,end:string|null):State{
 
 /** Whole-week commands deliberately stop at legacy conflicting month presets until the user chooses one. */
 export function weekAction(s:State,k:string){
- const all=wholeWeek(k),preset=weekPreset(s,k),conflict=all.some(d=>{const assigned=s.weeks[monthRowKey(d)]??s.days[d]?.shift;return assigned!==undefined&&assigned!==preset});
+ const all=wholeWeek(k),presets=storedWeekPresets(s,all),conflict=presets.length>1;
+ const preset=storedWeekPreset(s,k)??(presets.length===1?presets[0]:'day');
  const keys=weekWorkKeys(all,preset,s).filter(d=>!effectiveAbsence(s,d));
  return {all,preset,conflict,keys,clear:keys.length>0&&keys.every(d=>plannedWorkday(s,d))};
 }
