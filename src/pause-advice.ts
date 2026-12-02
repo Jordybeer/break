@@ -94,8 +94,9 @@ export function nextPause(s:State,now:number,trend?:PauseTrend){
   if(b<=now)continue;
   const afterLunch=a>=lunch[1],anchor=Math.max(timeAt(day,shift[0]),last?.end??0,afterLunch?lunch[1]:0);
   const preferred=round(Math.max(a,anchor+gap*MIN));
-  const earliest=Math.max(a,preferred-10*MIN,anchor+45*MIN);
-  const latest=Math.min(b-duration*MIN,preferred+10*MIN);
+  let earliest=Math.max(a,preferred-10*MIN,anchor+45*MIN);
+  let latest=Math.min(b-duration*MIN,preferred+10*MIN);
+  if(now>latest&&now>=earliest){const retry=round(now);earliest=retry;latest=Math.min(b-duration*MIN,retry+15*MIN)}
   if(latest<earliest||latest<now)continue;
   return {day,anchor,start:earliest,end:latest,duration};
  }
