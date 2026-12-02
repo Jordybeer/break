@@ -197,3 +197,10 @@ export function setZotteFreeDay(s:State,day:string,free:number):State{
  if(!validDateKey(day)||![1,2,3,4,5].includes(free))throw Error('Kies een weekdag.');
  return {...s,zotteFreeDays:{...s.zotteFreeDays,[day]:free}};
 }
+
+/** A new user may configure this week. Never change a partially recorded/planned week retroactively. */
+export function freeDayChangeDate(s:State,day:string){
+ const week=wholeWeek(day),past=week.filter(k=>k<day);
+ if(!past.some(k=>s.days[k]||s.logs.some(l=>l.day===k)||s.active?.day===k||s.absences?.[k]))return week[0];
+ const next=dateOf(week[6]);next.setDate(next.getDate()+1);return datekey(next);
+}
