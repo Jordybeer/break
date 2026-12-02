@@ -218,7 +218,6 @@ main.today-page{--today-gap:8px;padding-top:calc(7px + env(safe-area-inset-top))
 .office-day-actions .smallbtn{color:var(--accent-text)}
 
 .calendar-panel .days{grid-template-columns:repeat(6,minmax(0,1fr))}
-.calendar-panel.has-week-menu .days{grid-template-columns:repeat(6,minmax(0,1fr)) 44px}
 .calendar-actions{display:flex;flex-shrink:0;gap:6px}
 .calendar-mode-toggle.calendar-leave{background:var(--soft);border-color:transparent}
 .absence-options.free-day-options button{font-size:12px}
@@ -227,31 +226,21 @@ main.today-page{--today-gap:8px;padding-top:calc(7px + env(safe-area-inset-top))
 .timer-caption{font-size:14px;font-weight:600;line-height:1.35;margin-top:8px}
 .timer-caption.urgent-text{font-variant-numeric:tabular-nums}
 .timer-caption+.hero-hint{margin-top:4px;font-weight:500}
-.calendar-panel .week{padding:5px 0}
-.calendar-panel .day{min-height:50px;font-size:15px;align-self:start}
+.calendar-panel .day{align-self:start}
 .calendar-panel .day svg{width:17px;height:17px}
-.week-menu{display:grid;place-content:center;justify-items:center;align-self:start;width:44px;height:50px;padding:0;color:var(--accent-text);border-radius:9px}.week-menu span{font-size:10px;line-height:1.15;color:var(--muted)}
-.week-menu svg{width:18px;height:18px;fill:currentColor}
-.week-menu:is(:focus-visible,:hover){background:var(--soft)}
 .calendar-sunday{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding-top:5px}
 .calendar-sunday .day{width:50px}
 .week-sheet .sheet-heading{margin-bottom:6px}
 .week-sheet .sheet-heading h2{font-size:18px}
-.week-shift-row{border-bottom:1px solid var(--line);padding-bottom:8px}
-.week-shift-row label{margin:0;font-size:14px}
-#week-shift{min-width:120px;max-width:65%;min-height:44px;padding:6px 12px;color:var(--ink);border-color:var(--line)}
 .week-hours{margin:8px 0}
 .week-hours>div{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:30px;font-size:14px}
 .week-hours dd{margin:0;color:var(--muted);font-variant-numeric:tabular-nums}
 .week-menu-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;border-top:1px solid var(--line);padding-top:6px}
 .week-menu-actions .smallbtn{padding-inline:0;text-align:left}
-.week-menu-actions .primary{min-height:44px;font-size:14px;padding:8px}
 .week-menu-actions .week-delete{color:var(--warn);margin-left:auto}
 .week-menu-actions .week-edit-toggle{color:var(--accent-text)}
 .week-edit-days{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
 .week-edit-days .smallbtn{min-width:44px;padding-inline:5px;color:var(--accent-text);background:var(--soft);border-radius:8px;text-transform:capitalize}
-.week-conflict{margin-top:12px}
-.week-conflict button{margin-top:8px}
 .remove-free-day{margin-top:12px;color:var(--warn)}
 .sheet-backdrop.settings-backdrop{
  --settings-blur:calc(30px * (1 - var(--drawer-swipe-progress,0)));
@@ -264,3 +253,5 @@ main.today-page{--today-gap:8px;padding-top:calc(7px + env(safe-area-inset-top))
 }
 .sheet-backdrop.settings-backdrop:is([data-starting-style],[data-ending-style]){--settings-blur:0px;--settings-dim:0}
 .sheet-backdrop.settings-backdrop[data-swiping]{transition-duration:0ms}
+
+.week-sheet .week-menu-actions:empty{display:none}
