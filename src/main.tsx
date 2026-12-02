@@ -106,7 +106,7 @@ function weekRange(first:string,last:string){
  const format=(day:string)=>dateOf(day).toLocaleDateString('nl-BE',{day:'numeric',month:'short'});
  return format(first)+' – '+format(last);
 }
-function WeekOptions({first,s,mutate,onClose,onApply}:{first:string;s:State;mutate:Mutate;onClose:()=>void;onApply:(clear:boolean)=>void}){
+function WeekOptions({first,s,mutate,onClose,onApply,onEditDay}:{first:string;s:State;mutate:Mutate;onClose:()=>void;onApply:(clear:boolean)=>void;onEditDay:(day:string)=>void}){
  const action=weekAction(s,first);
  const setShift=(shift:Shift)=>mutate(state=>shiftWeek(state,first,action.all,shift));
  return <Sheet title="Weekplanning" onClose={onClose}>
@@ -121,9 +121,13 @@ function WeekOptions({first,s,mutate,onClose,onApply}:{first:string;s:State;muta
   </div>:<>
    <dl className="week-hours" aria-label="Shifturen">
     {action.all.filter((day,index)=>index<6||s.days[day]||s.absences?.[day]).map(day=>{
-     const times=effectiveShiftTimes(s,day)??(action.keys.includes(day)?shiftTimes(action.preset,day,zotteFreeDay(s,day)):null);
+     const planned=effectiveShiftTimes(s,day);
+     const times=planned??(action.keys.includes(day)?shiftTimes(action.preset,day,zotteFreeDay(s,day)):null);
      const hours=absenceLabel(effectiveAbsence(s,day))??(isPaidFree(s,day)?'Betaald vrij':times?.join('–')??'Vrij');
-     return <div key={day}><dt>{dateOf(day).toLocaleDateString('nl-BE',{weekday:'long'})}</dt><dd>{hours}</dd></div>;
+     const weekday=dateOf(day).toLocaleDateString('nl-BE',{weekday:'long'});
+     return <div key={day}><dt>{weekday}</dt><dd>{planned
+      ?<button type="button" className="week-edit-day" aria-label={'Eindtijd aanpassen voor '+weekday+', '+hours} onClick={()=>onEditDay(day)}>{hours}<Icon name="right"/></button>
+      :hours}</dd></div>;
     })}
    </dl>
    <div className="week-menu-actions">
@@ -134,9 +138,9 @@ function WeekOptions({first,s,mutate,onClose,onApply}:{first:string;s:State;muta
  </Sheet>;
 }
 function Shifts({s,now,month,onMove,mutate,onDayEdit}:{s:State;now:number;month:Date;onMove:(n:number)=>void;mutate:Mutate;onDayEdit:(day:string)=>void}){
- const [mode,setMode]=useState<Absence|'restore'|'end'|null>(null);
+ const [mode,setMode]=useState<'period'|'days'|'holiday'|null>(null);
  const [selected,setSelected]=useState<string[]>([]),[weekMenu,setWeekMenu]=useState<string|null>(null);
- const [leaveMode,setLeaveMode]=useState<'period'|'days'>('period');
+ const [absenceDay,setAbsenceDay]=useState<string|null>(null);
  const [period,setPeriod]=useState<{from:string;to?:string}|null>(null);
  const days=monthDays(month),worked=days.filter(k=>plannedWorkday(s,k)).length,leave=days.filter(k=>effectiveAbsence(s,k)==='leave').length,holidays=days.filter(k=>effectiveAbsence(s,k)==='holiday').length,paid=days.filter(k=>isPaidFree(s,k)&&!effectiveAbsence(s,k)).length;
  const today=datekey(new Date(now));
@@ -145,14 +149,15 @@ function Shifts({s,now,month,onMove,mutate,onDayEdit}:{s:State;now:number;month:
   const dates=wholeWeek(first),sunday=dates[6],hasSunday=!!(s.days[sunday]||s.absences?.[sunday]);
   return hasSunday||week.some(key=>key&&key!==sunday)?[{first,dates,hasSunday}]:[];
  });
- const isPeriod=mode==='leave'&&leaveMode==='period';
+ const isPeriod=mode==='period';
+ const absenceKind=absenceDay?effectiveAbsence(s,absenceDay):undefined;
  const draft=new Set(isPeriod&&period?leavePeriodDays(s,period.from,period.to):selected);
  const count=draft.size;
  const resetSelection=()=>{setSelected([]);setPeriod(null)};
  const runWeek=(first:string,clear:boolean)=>{let removed:ClearedDays={},changed=false;const ok=mutate(x=>{const action=weekAction(x,first),next=applyWeekAction(x,first,clear);if(next===x)return x;changed=true;if(clear)for(const d of action.keys)if(x.days[d]&&!next.days[d])removed[d]=x.days[d];return next});if(!ok)return;if(!changed){toast.info('De weekplanning is intussen gewijzigd');return}setWeekMenu(null);if(clear){toast.success('Werkdagen gewist',{duration:9000,action:{label:'Ongedaan maken',onClick:()=>{let restored=false;const ok=mutate(x=>{const next=restoreClearedDays(x,removed);restored=next!==x;return next});if(ok)toast.info(restored?'Werkdagen hersteld':'Geen werkdagen meer om te herstellen')}}})}else toast.success('Week ingevuld')};
- const enter=(kind:Absence|'restore'|'end')=>{setMode(kind);setLeaveMode('period');resetSelection()};
+ const enter=(kind:NonNullable<typeof mode>)=>{if(kind!==mode){setMode(kind);resetSelection()}};
  const exit=()=>{setMode(null);resetSelection()};
- const mark=(kind:Absence|'restore')=>{
+ const mark=(kind:Absence)=>{
   let changed=false;
   if(mutate(state=>{
    const keys=kind==='leave'
@@ -160,20 +165,16 @@ function Shifts({s,now,month,onMove,mutate,onDayEdit}:{s:State;now:number;month:
      ?leavePeriodDays(state,period.from,period.to)
      :selected.filter(key=>dateOf(key).getDay()!==0&&!isPaidFree(state,key)&&effectiveAbsence(state,key)!=='holiday')
     :selected;
-   const next=setAbsence(state,keys,kind==='restore'?null:kind);
+   const next=setAbsence(state,keys,kind);
    changed=state!==next;
    return next;
   })){
-   toast.info(changed?(kind==='leave'?'Verlof opgeslagen':'Kalender aangepast'):'Geen wijzigingen om op te slaan');
+   toast.info(changed?(kind==='leave'?'Verlof opgeslagen':'Feestdagen opgeslagen'):'Geen wijzigingen om op te slaan');
    exit();
   }
  };
  const pick=(key:string,first:string)=>{
-  if(mode==='end'){
-   if(!plannedWorkday(s,key)){toast.info('Kies een ingeplande werkdag');return}
-   exit();onDayEdit(key);return;
-  }
-  if(mode==='leave'){
+  if(mode&&mode!=='holiday'){
    if(isPeriod){
     if(!leavePeriodDays(s,key).length){toast.info('Kies een werkdag voor je verlof');return}
     setPeriod(previous=>previous&&!previous.to&&previous.from!==key?{...previous,to:key}:{from:key});
@@ -182,21 +183,21 @@ function Shifts({s,now,month,onMove,mutate,onDayEdit}:{s:State;now:number;month:
    if(dateOf(key).getDay()===0||isPaidFree(s,key)||effectiveAbsence(s,key)==='holiday'){toast.info('Deze dag is al vrij');return}
   }
   if(mode){setSelected(previous=>previous.includes(key)?previous.filter(day=>day!==key):[...previous,key]);return}
-  if(effectiveAbsence(s,key)){enter('restore');setSelected([key]);return}
+  if(effectiveAbsence(s,key)){setAbsenceDay(key);return}
   if(isPaidFree(s,key)||isZotteSunday(s,key)){toast.info(isPaidFree(s,key)?'Betaald vrij · zotte shift':'Zondag vrij · zotte shift');return}
   mutate(state=>cycle(state,key,first));
  };
  const renderDay=(key:string,first:string)=>{
   const date=dateOf(key),outside=date.getMonth()!==month.getMonth();
   const absence=effectiveAbsence(s,key),picked=draft.has(key);
-  const preview=picked&&mode!=='end'?(mode==='restore'?undefined:mode??undefined):absence;
+  const preview=picked?(mode==='holiday'?'holiday':'leave'):absence;
   const paidFree=!preview&&isPaidFree(s,key),freeSunday=!preview&&isZotteSunday(s,key),dormant=isDormantSaturday(s,key);
   const dayType=paidFree||freeSunday||dormant?0:s.days[key]?.s||0;
   const adjusted=!preview&&hasEarlyEnd(s,key);
   const times=!preview?(effectiveShiftTimes(s,key)??(weekPreset(s,key)==='zotte'?shiftTimes('zotte',key,zotteFreeDay(s,key)):null)):null;
   const label=absenceLabel(preview)??(paidFree?'betaalde vrije dag':freeSunday?'vrij':dormant?'vrij; tik om eerdere zaterdag te herstellen':['vrij','thuis','kantoor'][dayType]);
   const tile=<motion.button type="button" key={key} className={'day '+(key===today?'today ':'')+(picked?'picked ':'')+(outside?'adjacent-day':'')}
-   data-s={dayType} data-paid-free={paidFree||undefined} data-absence={preview} data-preview={picked?mode:undefined} data-early-end={adjusted||undefined}
+   data-s={dayType} data-paid-free={paidFree||undefined} data-absence={preview} data-early-end={adjusted||undefined}
    aria-current={key===today?'date':undefined} aria-pressed={mode?picked:undefined}
    aria-label={key+', '+label+(times?', shift '+times.join('–'):'')+(mode?', '+(picked?'geselecteerd':'niet geselecteerd'):'')}
    whileTap={{scale:.94}} onClick={()=>pick(key,first)}>
@@ -210,26 +211,21 @@ function Shifts({s,now,month,onMove,mutate,onDayEdit}:{s:State;now:number;month:
  <div className="calendar-overview">
   <div><strong>{worked} {worked===1?'werkdag':'werkdagen'}</strong><p className="muted">{leave} verlof · {holidays} feestdag{holidays===1?'':'en'}{paid?' · '+paid+' betaald vrij':''}</p></div>
   <div className="calendar-actions">
-   {mode?<button type="button" className="calendar-mode-toggle chosen" onClick={exit}>Annuleer</button>:<>
-    <button type="button" className="calendar-mode-toggle calendar-leave" onClick={()=>enter('leave')}>Verlof</button>
-    <button type="button" className="calendar-mode-toggle" onClick={()=>enter('holiday')}>Aanpassen</button>
-   </>}
+   {mode?<button type="button" className="calendar-mode-toggle chosen" onClick={exit}>Annuleer</button>:
+    <button type="button" className="calendar-mode-toggle calendar-leave" onClick={()=>enter('period')}>Vrije dagen</button>}
   </div>
  </div>
  {mode&&<div className="absence-tools">
-  {mode==='leave'?<div className="absence-options leave-options" role="group" aria-label="Verlof plannen">
-   <button type="button" aria-pressed={isPeriod} onClick={()=>{if(!isPeriod){setLeaveMode('period');resetSelection()}}}>Periode</button>
-   <button type="button" aria-pressed={!isPeriod} onClick={()=>{if(isPeriod){setLeaveMode('days');resetSelection()}}}>Losse dagen</button>
-  </div>:<div className="absence-options day-adjust-options" role="group" aria-label="Type aanpassing">
-   {([['holiday','Feestdag'],['restore','Herstel'],['end','Eindtijd']] as const).map(([v,label])=><button key={v} type="button" aria-pressed={mode===v} onClick={()=>{if(v!==mode)resetSelection();setMode(v)}}><Icon name={v==='end'?'today':v}/>{label}</button>)}
-  </div>}
-  {mode==='end'?<p className="muted day-adjust-hint">Tik op de werkdag die vroeger eindigt.</p>:
-   <div className="row absence-confirm">
-    <span className="muted" role="status">{isPeriod
-     ?!period?'Tik op de eerste verlofdag.':!period.to?'1 dag geselecteerd. Tik op de laatste dag voor een periode.':count+' dagen geselecteerd'
-     :count?count+' geselecteerd':'Tik op een of meer dagen'}</span>
-    <button type="button" className="secondary" disabled={!count} onClick={()=>mark(mode)}>{mode==='leave'?'Bewaar verlof':mode==='restore'?'Herstel':'Toepassen'}</button>
-   </div>}
+  <div className="absence-options free-day-options" role="group" aria-label="Vrije dagen plannen">
+   {([['period','Verlofperiode'],['days','Los verlof'],['holiday','Feestdag']] as const).map(([kind,label])=>
+    <button key={kind} type="button" aria-pressed={mode===kind} onClick={()=>enter(kind)}>{label}</button>)}
+  </div>
+  <div className="row absence-confirm">
+   <span className="muted" role="status">{isPeriod
+    ?!period?'Tik op de eerste verlofdag.':!period.to?'1 dag geselecteerd. Tik op de laatste dag voor een periode.':count+' dagen geselecteerd'
+    :count?count+' geselecteerd':mode==='holiday'?'Tik op de feestdagen.':'Tik op de verlofdagen.'}</span>
+   <button type="button" className="secondary" disabled={!count} onClick={()=>mark(mode==='holiday'?'holiday':'leave')}>Opslaan</button>
+  </div>
  </div>}
  <div className="legend calendar-legend"><span><i className="dot" style={{background:'var(--calendar-home)'}}/>Thuis</span><span><i className="dot" style={{background:'var(--calendar-office)'}}/>Kantoor</span><span><i className="dot leave-dot"/>Verlof</span><span><i className="dot holiday-dot"/>Feestdag</span></div>
  {!mode&&<p className="muted calendar-tap-hint">Tik op een dag: thuis → kantoor → vrij.</p>}
@@ -244,8 +240,15 @@ function Shifts({s,now,month,onMove,mutate,onDayEdit}:{s:State;now:number;month:
   </div>
   {hasSunday&&<div className="calendar-sunday"><span className="muted">Zondag</span>{renderDay(dates[6],first)}</div>}
  </div>)}
- {weekMenu&&<WeekOptions first={weekMenu} s={s} mutate={mutate} onClose={()=>setWeekMenu(null)} onApply={clear=>runWeek(weekMenu,clear)}/>}
- {mode?<p className="muted calendar-footnote">{mode==='end'?'Alleen de gekozen datum verandert.':'Je selectie blijft staan als je van maand wisselt.'}</p>:<details className="calendar-help"><summary>Kalenderhulp</summary><p className="muted">Gebruik Verlof voor een periode of losse dagen. Via Aanpassen beheer je feestdagen en eindtijden. Via de drie puntjes bekijk je de uren en vul of wis je een werkweek. De gekozen weekdag is betaald vrij; verlof op die dag blijft bewaard maar telt niet mee. Weekacties lopen door over de maandgrens. Zondag verschijnt alleen bij bestaande zondagplanning of afwezigheid. De maand bij een aangrenzende datum staat op de tegel. Na wissen kun je je werkplekken herstellen. Een zaterdag uit de zotte shift is bij een gewone shift niet ingepland; tik op het herstelicoon om hem weer in te plannen. Een gemarkeerde dag met een pauzeregistratie telt nog als gewerkte dag.</p></details>}
+ {weekMenu&&<WeekOptions first={weekMenu} s={s} mutate={mutate} onClose={()=>setWeekMenu(null)} onApply={clear=>runWeek(weekMenu,clear)} onEditDay={day=>{setWeekMenu(null);onDayEdit(day)}}/>}
+ {absenceDay&&absenceKind&&<Sheet title={absenceLabel(absenceKind)??'Vrije dag'} onClose={()=>setAbsenceDay(null)}>
+  <p className="muted">{dateOf(absenceDay).toLocaleDateString('nl-BE',{weekday:'long',day:'numeric',month:'long'})}</p>
+  <button type="button" className="secondary remove-free-day" onClick={()=>{
+   const ok=mutate(state=>effectiveAbsence(state,absenceDay)===absenceKind?setAbsence(state,[absenceDay],null):state);
+   if(ok){setAbsenceDay(null);toast.success('Vrije dag verwijderd')}
+  }}>{absenceKind==='holiday'?'Feestdag verwijderen':'Verlof verwijderen'}</button>
+ </Sheet>}
+ {mode?<p className="muted calendar-footnote">Je selectie blijft staan als je van maand wisselt.</p>:<details className="calendar-help"><summary>Kalenderhulp</summary><p className="muted">Onder Vrije dagen plan je verlof en feestdagen. Tik op een gemarkeerde dag om die te verwijderen. Via de drie puntjes bekijk je de uren en vul of wis je een werkweek. Tik daar op de uren van een ingeplande dag om de eindtijd aan te passen. De gekozen weekdag is betaald vrij; verlof op die dag blijft bewaard maar telt niet mee. Weekacties lopen door over de maandgrens. Zondag verschijnt alleen bij bestaande zondagplanning of afwezigheid. De maand bij een aangrenzende datum staat op de tegel. Na wissen kun je je werkplekken weer invullen. Een zaterdag uit de zotte shift is bij een gewone shift niet ingepland; tik op het herstelicoon om hem weer in te plannen. Een gemarkeerde dag met een pauzeregistratie telt nog als gewerkte dag.</p></details>}
  </section>
 }
 function Insights({s,now,month,onMove,onEdit}:{s:State;now:number;month:Date;onMove:(n:number)=>void;onEdit:(x:Log)=>void}){
@@ -255,7 +258,14 @@ function Insights({s,now,month,onMove,onEdit}:{s:State;now:number;month:Date;onM
  const group=(t:number)=>{const ds=st.past.filter(k=>s.days[k]?.s===t);return ds.length?fmt(ds.reduce((a,k)=>a+sum(s,k,now),0)/ds.length):'—'};
  return <><MonthBar month={month} onMove={onMove}/><section className="surface"><span className="eyebrow">Maandgemiddelde</span><div className={'number '+(st.avg>LIMIT?'warn':'good')} style={{margin:'9px 0'}}>{st.past.length?fmt(st.avg):'—'}</div><p className="muted">{st.past.length} {st.past.length===1?'werkdag':'werkdagen'} {month.getFullYear()===new Date(now).getFullYear()&&month.getMonth()===new Date(now).getMonth()?'t/m vandaag':'in deze maand'}{st.open?' · vandaag voorlopig':''}</p>{st.past.length>0&&<p className={'insight-summary '+(st.avg>LIMIT?'warn':'good')}>{st.avg===LIMIT?'Precies 30 min per werkdag':fmt(Math.abs(LIMIT-st.avg))+' '+(st.avg>LIMIT?'boven':'onder')+' 30 min per werkdag'}</p>}<div className="bars interactive-bars" aria-label="Dagelijkse pauzetijd">{st.days.map(k=><button type="button" key={k} aria-label={k+': '+(st.past.includes(k)?fmt(sum(s,k,now)):'geen verstreken werkdag')} aria-pressed={selectedDay===k} className={'bar-hit '+(selectedDay===k?'selected':'')} onClick={()=>setSelected(k)}><span className={'bar '+(sum(s,k,now)>LIMIT?'over ':'')+(!st.past.includes(k)?'future':'')} style={{height:(st.past.includes(k)?Math.max(2,Math.min(100,sum(s,k,now)/2400*100)):2)+'%'}}/></button>)}</div>{selectedDay&&<p className="chart-detail" role="status">{dateOf(selectedDay).toLocaleDateString('nl-BE',{day:'numeric',month:'short'})} · {st.past.includes(selectedDay)?fmt(sum(s,selectedDay,now)):'Geen verstreken werkdag'}</p>}<div className="row muted"><span>1</span><span>Streeplijn: 30 min</span><span>{st.days.length}</span></div></section><div className="metrics"><Metric label={st.balance<0?'Overschrijding':'Tijd over deze maand'} value={(st.balance<0?'+':'')+fmt(Math.abs(st.balance))} detail={st.open?'Ongebruikte tijd van vandaag telt nog niet mee':undefined} kind={st.balance<0?'warn':'good'}/><Metric label="Resterende werkdagen" value={remaining}/></div>{debt>0?<section className="surface"><h2>Bijsturen</h2>{remaining?<><p className="muted">Verdeel je overschrijding over komende werkdagen.</p><label htmlFor="horizon">Bijsturen binnen</label><select id="horizon" value={n} onChange={e=>setHorizon(+e.target.value)}>{Array.from({length:remaining},(_,i)=>i+1).map(v=><option key={v} value={v}>{v} {v===1?'werkdag':'werkdagen'}</option>)}</select><p className="eyebrow" style={{marginTop:18}}>Pauzetijd per werkdag</p><div className={'number '+(target<0?'warn':'good')} style={{fontSize:36,margin:'8px 0'}}>{target<0?'Onhaalbaar':fmt(target)}</div><p className="muted">{target<0?'Kies meer werkdagen.':fmt(debt/n)+' minder per werkdag.'}</p></>:<p className="muted">Geen resterende werkdagen ingepland. Voeg deze toe via Shiften.</p>}<p className="notice">Rekenhulp, geen toestemming om de officiële daglimiet te overschrijden of verplichte rust over te slaan.</p></section>:st.past.some(k=>sum(s,k,now)>LIMIT)?<section className="surface"><h2>Bijsturen</h2><p className="muted">Je hebt deze maand genoeg tijd over. Je hoeft je maandgemiddelde niet bij te sturen.</p></section>:null}<section className="surface rhythm-insight"><div className="row"><h2>Recent pauzeritme</h2><span className="muted">{trend.days} {trend.days===1?'dag':'dagen'} met pauzes</span></div><div className="rhythm-pair"><div><span className="muted">Gem. pauzeduur · laatste 5 dagen</span><strong>{trend.recentMean===null?'—':fmt(trend.recentMean)}</strong></div><div><span className="muted">Eerdere 15 dagen</span><strong>{trend.olderMean===null?'—':fmt(trend.olderMean)}</strong></div></div><p className="muted">{trend.learned?'Suggesties volgen je recente pauzes en de toegewezen lunch.':'Pauzeadvies wordt persoonlijker naarmate je meer pauzes bijhoudt.'}</p><div className="rhythm-pair rhythm-context"><div><span className="muted">Thuis · maandgem.</span><strong>{group(1)}</strong></div><div><span className="muted">Kantoor · maandgem.</span><strong>{group(2)}</strong></div></div></section><section className="surface"><h2>Pauzeoverzicht</h2>{st.days.some(k=>s.logs.some(x=>x.day===k))?st.days.filter(k=>s.logs.some(x=>x.day===k)).reverse().map(k=><div key={k}><h3 style={{margin:'16px 0 5px'}}>{dateOf(k).toLocaleDateString('nl-BE',{weekday:'short',day:'numeric',month:'short'})} · {fmt(sum(s,k,now))}</h3><History logs={s.logs.filter(x=>x.day===k)} onEdit={onEdit}/></div>):<p className="muted">Nog geen pauzes.</p>}</section><p className="muted">{st.open?'Prognose bij 30 min vandaag en per resterende werkdag:':'Prognose bij 30 min per resterende werkdag:'} {st.past.length+remaining?fmt(project):'—'} gemiddeld.</p></>
 }
-function Sheet({children,onClose,title,onBack}:{children:ReactNode;onClose:()=>void;title:string;onBack?:()=>void}){const [open,setOpen]=useState(true);const contentRef=useRef<HTMLDivElement>(null);const headingRef=useRef<HTMLDivElement>(null);const prevTitle=useRef(title);useEffect(()=>{if(prevTitle.current!==title){prevTitle.current=title;contentRef.current?.scrollTo({top:0});headingRef.current?.focus()}},[title]);return <Drawer.Root open={open} swipeDirection="down" onOpenChange={v=>setOpen(v)} onOpenChangeComplete={v=>{if(!v)onClose()}}><Drawer.Portal><Drawer.Backdrop className="sheet-backdrop"/><Drawer.Viewport className="sheet-viewport"><Drawer.Popup className="sheet-popup"><div className="sheet-grip" aria-hidden="true"/><Drawer.Content className="sheet-content" ref={contentRef}><div className="row sheet-heading"><div className="sheet-title-group" ref={headingRef} tabIndex={-1}>{onBack&&<button type="button" className="smallbtn settings-back" aria-label="Terug naar instellingen" onClick={onBack}><Icon name="left"/></button>}<Drawer.Title>{title}</Drawer.Title></div><Drawer.Close className="smallbtn">Sluiten</Drawer.Close></div>{children}</Drawer.Content></Drawer.Popup></Drawer.Viewport></Drawer.Portal></Drawer.Root>}
+function Sheet({children,onClose,title,onBack,blurBackground=false}:{children:ReactNode;onClose:()=>void;title:string;onBack?:()=>void;blurBackground?:boolean}){
+ const [open,setOpen]=useState(!blurBackground);
+ useEffect(()=>{
+  if(!blurBackground)return;
+  const frame=requestAnimationFrame(()=>setOpen(true));
+  return ()=>cancelAnimationFrame(frame);
+ },[blurBackground]);
+ const contentRef=useRef<HTMLDivElement>(null);const headingRef=useRef<HTMLDivElement>(null);const prevTitle=useRef(title);useEffect(()=>{if(prevTitle.current!==title){prevTitle.current=title;contentRef.current?.scrollTo({top:0});headingRef.current?.focus()}},[title]);return <Drawer.Root open={open} swipeDirection="down" onOpenChange={v=>setOpen(v)} onOpenChangeComplete={v=>{if(!v)onClose()}}><Drawer.Portal><Drawer.Backdrop className={blurBackground?"sheet-backdrop settings-backdrop":"sheet-backdrop"}/><Drawer.Viewport className="sheet-viewport"><Drawer.Popup className="sheet-popup"><div className="sheet-grip" aria-hidden="true"/><Drawer.Content className="sheet-content" ref={contentRef}><div className="row sheet-heading"><div className="sheet-title-group" ref={headingRef} tabIndex={-1}>{onBack&&<button type="button" className="smallbtn settings-back" aria-label="Terug naar instellingen" onClick={onBack}><Icon name="left"/></button>}<Drawer.Title>{title}</Drawer.Title></div><Drawer.Close className="smallbtn">Sluiten</Drawer.Close></div>{children}</Drawer.Content></Drawer.Popup></Drawer.Viewport></Drawer.Portal></Drawer.Root>}
 function Edit({old,mutate,onClose}:{old?:Log;mutate:Mutate;onClose:()=>void}){
  const now=Date.now(),[day,setDay]=useState(old?.day||datekey(new Date(now))),[start,setStart]=useState(localTime(old?.start??Math.max(new Date(day+'T00:00:00').getTime(),now-300000))),[end,setEnd]=useState(localTime(old?.end??now)),[error,setError]=useState(''),[confirmDelete,setConfirmDelete]=useState(false);
  function submit(e:FormEvent){e.preventDefault();const x:Log={id:old?.id??crypto.randomUUID(),day,start:new Date(day+'T'+start).getTime(),end:new Date(day+'T'+end).getTime()};let invalid=false;const ok=mutate(s=>{if(!validLog(s,x,Date.now())){invalid=true;return s}return {...s,logs:[...s.logs.filter(y=>y.id!==x.id),x]}});if(invalid)setError('Controleer de tijden: geen overlap, toekomstige tijd of einde vóór begin.');else if(ok){toast.success(old?'Pauze aangepast':'Pauze toegevoegd');onClose()}else setError('Opslaan mislukt. Je gegevens zijn niet overschreven.')}
@@ -342,8 +352,8 @@ function Settings({s,onClose,mutate,offline,keepAwake,setKeepAwake,awake}:{s:Sta
  const browserPermission=typeof Notification==='undefined'?null:Notification.permission;
  const permission=browserPermission===null?'Browsermeldingen niet beschikbaar':{granted:'Browsermeldingen toegestaan',denied:'Browsermeldingen geblokkeerd',default:'Browsertoestemming ontbreekt'}[browserPermission];
  const navigate=(v:typeof page)=>{if(page==='data'&&v!=='data')setPending(null);setMsg('');setPage(v)};
- return <Sheet onClose={onClose} title={title} onBack={page==='root'?undefined:()=>navigate('root')}>
- {page==='root'&&<><div className="settings-menu">{menu.map(item=><motion.button type="button" className="settings-menu-row" key={item.id} whileTap={{scale:.98}} onClick={()=>navigate(item.id)}><span className="settings-menu-icon"><Icon name={item.icon}/></span><span className="settings-menu-copy"><strong>{item.label}</strong><span className="muted">{item.detail}</span></span><Icon name="right"/></motion.button>)}</div><p className="muted settings-version">break. · v0.14.5</p></>}
+ return <Sheet blurBackground onClose={onClose} title={title} onBack={page==='root'?undefined:()=>navigate('root')}>
+ {page==='root'&&<><div className="settings-menu">{menu.map(item=><motion.button type="button" className="settings-menu-row" key={item.id} whileTap={{scale:.98}} onClick={()=>navigate(item.id)}><span className="settings-menu-icon"><Icon name={item.icon}/></span><span className="settings-menu-copy"><strong>{item.label}</strong><span className="muted">{item.detail}</span></span><Icon name="right"/></motion.button>)}</div><p className="muted settings-version">break. · v0.14.6</p></>}
  {page==='work'&&<><section className="notification-settings"><label className="row notification-toggle"><span>Vrije dag bij zotte shift</span><FreeDaySelect value={zotteFreeDay(s,from)} onChange={v=>{if(mutate(x=>setZotteFreeDay(x,freeDayChangeDate(x,datekey(new Date())),v)))toast.success('Vrije dag aangepast',{description:'Controleer je planning.'})}}/></label><p className="muted">Geldt vanaf {dateOf(from).toLocaleDateString('nl-BE',{weekday:'short',day:'numeric',month:'short'})}. Eerdere weken blijven ongewijzigd. Controleer je planning.</p></section><OfficeDaySettings saved={s.officeDays} mutate={mutate}/></>}
  {page==='rules'&&<><div className="settings-limits"><div><span className="muted">Per dag</span><strong>30 min</strong></div><div><span className="muted">Per pauze</span><strong>10 min</strong></div></div><div className="settings-rule-copy"><h3>Lunch</h3><p className="muted">Vul je toegewezen lunch van 30 minuten in op Vandaag. Als je gesprek uitloopt, tik je op de lunchtijd om die te verschuiven.</p><h3>Wanneer mag je pauzeren?</h3><p className="muted">Niet in de eerste of laatste 30 minuten van je shift, en niet in de 30 minuten vóór of na lunch.</p></div></>}
  {page==='advice'&&<div className="settings-rule-copy"><p className="muted">Break. stelt een flexibel startmoment en een duur voor, rekening houdend met je shift, lunch en vorige pauzes. Je hoeft je 30 minuten niet op te maken.</p><h3>Je persoonlijke ritme</h3><p className="muted">Na meer geregistreerde werkdagen past het advies zich geleidelijk aan. Zonder toegewezen lunch wordt geen tijdsblok voorgesteld.</p><button className="settings-link" onClick={()=>navigate('notices')}>Pauzemeldingen aanpassen <Icon name="right"/></button></div>}

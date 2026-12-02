@@ -29,7 +29,8 @@ dialog{margin:auto auto max(10px,env(safe-area-inset-bottom));max-height:85dvh;o
 main.has-timer-dock{padding-bottom:calc(168px + env(safe-area-inset-bottom))}.time-digits{white-space:nowrap;display:inline-flex;font-variant-numeric:tabular-nums}.time-digits>span{display:inline-flex;align-items:baseline}
 .log-duration span{font-size:11px}.sheet-backdrop{position:fixed;inset:0;z-index:30;background:#10241b;opacity:calc(.48 * (1 - var(--drawer-swipe-progress,0)));transition:opacity 220ms ease}.sheet-backdrop[data-starting-style],.sheet-backdrop[data-ending-style]{opacity:0}
 .sheet-viewport{position:fixed;inset:0;z-index:31;display:flex;justify-content:center;align-items:flex-end;pointer-events:none;padding-inline:10px}
-.sheet-popup{pointer-events:auto;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-bottom:0;width:100%;max-width:480px;border-radius:26px 26px 0 0;max-height:calc(100dvh - env(safe-area-inset-top) - 16px);display:flex;flex-direction:column;transform:translateY(var(--drawer-swipe-movement-y,0px));transition:transform 260ms cubic-bezier(.2,.8,.2,1);outline:none;overflow:hidden;padding-bottom:env(safe-area-inset-bottom)}
+:root{--sheet-motion:260ms cubic-bezier(.2,.8,.2,1)}
+.sheet-popup{pointer-events:auto;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-bottom:0;width:100%;max-width:480px;border-radius:26px 26px 0 0;max-height:calc(100dvh - env(safe-area-inset-top) - 16px);display:flex;flex-direction:column;transform:translateY(var(--drawer-swipe-movement-y,0px));transition:transform var(--sheet-motion);outline:none;overflow:hidden;padding-bottom:env(safe-area-inset-bottom)}
 .sheet-popup[data-starting-style],.sheet-popup[data-ending-style]{transform:translateY(100%)}.sheet-popup[data-swiping],.sheet-backdrop[data-swiping]{transition-duration:0ms}
 .sheet-grip{width:34px;height:4px;background:var(--muted);opacity:.5;border-radius:4px;margin:9px auto 3px;flex-shrink:0}.sheet-content{padding:10px 20px 20px;overflow:auto;overscroll-behavior:contain;min-height:0}.sheet-heading{margin-bottom:14px}.sheet-heading h2{margin:0}.sheet-content .smallbtn,.sheet-content .secondary{min-height:44px}.sheet-content input:not([type=file]){min-height:44px;font-size:16px;width:100%;min-width:0}.sheet-content form .primary{margin-top:16px}.sheet-content form .danger{display:block;margin:8px auto 0}
 .settings-limits{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}.settings-limits strong{display:block;font-size:22px;font-variant-numeric:tabular-nums}.settings-note{margin-top:12px}.sheet-content .settings-actions{gap:4px}.sheet-content .settings-actions .secondary{background:transparent;text-align:left;border-bottom:1px solid var(--line);border-radius:0;padding-inline:0;color:var(--ink);font-weight:550}.break-toast[data-sonner-toast]{font-family:inherit}
@@ -80,9 +81,8 @@ main.today-page{padding-top:calc(6px + env(safe-area-inset-top));padding-inline:
 main.secondary-page{padding-top:calc(8px + env(safe-area-inset-top))}.secondary-page header{margin-bottom:10px}.secondary-page header h1{font-size:27px;line-height:1.2}
 .hero-hint{min-height:1.3em;font-size:11px;max-width:100%;text-wrap:balance}.metric-debt{grid-column:1/-1;font-size:11px;border-top:1px solid var(--line);padding-top:5px;text-align:left}.compact-metrics .metric-debt{margin-top:0}
 .day.picked{box-shadow:inset 0 0 0 2px var(--accent);outline:1px solid var(--accent);outline-offset:1px}
-.day.picked[data-preview="leave"]{background:var(--leave-bg);color:var(--leave-ink);box-shadow:inset 0 0 0 2px var(--leave-ink);outline-color:var(--leave-ink)}
-.day.picked[data-preview="holiday"]{background:var(--holiday-bg);color:var(--holiday-ink);box-shadow:inset 0 0 0 2px var(--holiday-ink);outline-color:var(--holiday-ink)}
-.day.picked[data-preview="restore"][data-s="1"]{background:var(--accent);color:white}.day.picked[data-preview="restore"][data-s="2"]{background:var(--office);color:white}.day.picked[data-preview="restore"][data-s="0"]{background:var(--bg);color:var(--muted)}
+.day.picked[data-absence="leave"]{background:var(--leave-bg);color:var(--leave-ink);box-shadow:inset 0 0 0 2px var(--leave-ink);outline-color:var(--leave-ink)}
+.day.picked[data-absence="holiday"]{background:var(--holiday-bg);color:var(--holiday-ink);box-shadow:inset 0 0 0 2px var(--holiday-ink);outline-color:var(--holiday-ink)}
 .rhythm-insight h2{margin:0;font-size:16px}.rhythm-insight .row>.muted{font-size:11px;text-align:right}.rhythm-pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px 0}.rhythm-pair>div+div{border-left:1px solid var(--line);padding-left:12px}.rhythm-pair strong{display:block;font-size:22px;font-variant-numeric:tabular-nums;letter-spacing:-.4px}.rhythm-pair .muted,.rhythm-insight>p{font-size:12px}
 @media(prefers-reduced-motion:reduce){.ring .progress{transition:none!important}}
 
@@ -128,7 +128,6 @@ main.today-page{--today-gap:clamp(7px,1.35dvh,15px);padding-top:calc(10px + env(
 
 /* Date-specific exceptions and optional, quiet notification settings. */
 .early-end-label{display:block;color:var(--accent-text);font-size:11px;line-height:1.2;font-weight:500}.today-layout .shift-summary-status{min-width:0}.today-layout .shift-summary-action{white-space:nowrap;flex-shrink:0}
-.absence-options.day-adjust-options{grid-template-columns:repeat(3,minmax(0,1fr))}.day-adjust-options button{flex-direction:column;gap:2px;min-height:44px}.day-adjust-hint{padding:7px 5px}
 .day-hours.short-hours{min-height:15px}.adjusted-hours,.adjusted-hours span:first-child{color:var(--accent-text);font-weight:650}
 .day-end-form{margin-top:14px}.day-end-form .row{margin-bottom:10px;font-size:14px}.end-presets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:6px 0 12px}.end-presets button{padding:8px 3px;font-size:12px;min-height:44px}.end-presets button[aria-pressed=true]{outline:2px solid var(--accent);outline-offset:-2px}.day-end-form .primary{margin-top:12px}.day-calendar-link{margin-top:14px;width:100%;display:flex;align-items:center;justify-content:space-between;min-height:44px}.day-calendar-link svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7}
 .notification-settings{padding:14px 0;border-bottom:1px solid var(--line);margin-bottom:12px}.notification-settings h3{font-size:17px;margin-bottom:4px}.notification-settings p{font-size:13px;line-height:1.4}.lead-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:12px 0}.lead-options button{min-height:44px;border:1px solid var(--line);border-radius:11px;color:var(--muted);font-size:13px}.lead-options button[aria-pressed=true]{background:var(--soft);border-color:var(--accent);color:var(--accent-text);font-weight:650}.notification-toggle{min-height:46px;gap:10px;border-top:1px solid var(--line);font-size:14px}.notification-toggle input[type=checkbox]{width:21px;height:21px;accent-color:var(--accent);flex-shrink:0}.notification-toggle select{max-width:48%;min-height:40px;font-size:13px;padding:5px 8px}.notification-settings>p:last-child{margin-top:8px}
@@ -140,8 +139,8 @@ main.today-page{--today-gap:clamp(7px,1.35dvh,15px);padding-top:calc(10px + env(
 .ring .progress{stroke:var(--indicator)}.ring .progress.urgent{stroke:var(--urgent)}.ring .progress.over{stroke:var(--warn)}
 button:focus-visible,input:focus-visible,select:focus-visible,.file-label:focus-within{outline-color:var(--focus)}
 .day.today,.day.picked,.day.picked.today,.bar-hit.selected{outline-color:var(--focus)}
-.calendar-panel .day[data-s='1']:not([data-absence]),.day.picked[data-preview="restore"][data-s="1"]{background:var(--calendar-home);color:var(--on-tile)}
-.calendar-panel .day[data-s='2']:not([data-absence]),.day.picked[data-preview="restore"][data-s="2"]{background:var(--calendar-office);color:var(--on-tile)}
+.calendar-panel .day[data-s='1']:not([data-absence]){background:var(--calendar-home);color:var(--on-tile)}
+.calendar-panel .day[data-s='2']:not([data-absence]){background:var(--calendar-office);color:var(--on-tile)}
 .calendar-panel .day[data-early-end=true]{box-shadow:inset 0 -2px 0 currentColor}
 .calendar-panel .day[data-early-end=true].picked{box-shadow:inset 0 -2px 0 currentColor,inset 0 0 0 2px var(--focus)}
 .sheet-content input:not([type=file]):not([type=checkbox]),.sheet-content select,.lead-options button,.calendar-mode-toggle{border-color:var(--control-border)}
@@ -222,8 +221,7 @@ main.today-page{--today-gap:8px;padding-top:calc(7px + env(safe-area-inset-top))
 .calendar-panel.has-week-menu .days{grid-template-columns:repeat(6,minmax(0,1fr)) 44px}
 .calendar-actions{display:flex;flex-shrink:0;gap:6px}
 .calendar-mode-toggle.calendar-leave{background:var(--soft);border-color:transparent}
-.absence-options.leave-options{grid-template-columns:repeat(2,minmax(0,1fr))}
-.absence-options.leave-options button{font-size:13px}
+.absence-options.free-day-options button{font-size:12px}
 .absence-confirm .secondary{flex-shrink:0}
 
 .timer-caption{font-size:14px;font-weight:600;line-height:1.35;margin-top:8px}
@@ -248,3 +246,18 @@ main.today-page{--today-gap:8px;padding-top:calc(7px + env(safe-area-inset-top))
 .week-menu-actions .week-delete{color:var(--warn);background:var(--bg);border:1px solid var(--line)}
 .week-conflict{margin-top:12px}
 .week-conflict button{margin-top:8px}
+
+.week-edit-day{display:flex;align-items:center;gap:6px;min-height:44px;padding:0;color:var(--accent-text);font-variant-numeric:tabular-nums}
+.week-edit-day svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.remove-free-day{margin-top:12px;color:var(--warn)}
+.sheet-backdrop.settings-backdrop{
+ --settings-blur:calc(30px * (1 - var(--drawer-swipe-progress,0)));
+ --settings-dim:calc(.36 * (1 - var(--drawer-swipe-progress,0)));
+ opacity:1;
+ background:rgb(16 36 27 / var(--settings-dim));
+ -webkit-backdrop-filter:blur(var(--settings-blur));
+ backdrop-filter:blur(var(--settings-blur));
+ transition:background-color var(--sheet-motion),-webkit-backdrop-filter var(--sheet-motion),backdrop-filter var(--sheet-motion)
+}
+.sheet-backdrop.settings-backdrop:is([data-starting-style],[data-ending-style]){--settings-blur:0px;--settings-dim:0}
+.sheet-backdrop.settings-backdrop[data-swiping]{transition-duration:0ms}
