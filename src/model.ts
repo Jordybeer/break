@@ -48,8 +48,8 @@ export function bulk(s:State,keys:string[],_w:string):State{keys=keys.filter(k=>
 export function shiftWeek(s:State,w:string,_keys:string[],shift:Shift):State{const days={...s.days},weeks={...s.weeks};for(const k of wholeWeek(w)){weeks[monthRowKey(k)]=shift;if(days[k]){const old=days[k];days[k]={...old,shift,...(dateOf(k).getDay()===6?{zotteOnly:old.zotteOnly??(old.shift==='zotte')}:{})}}}return {...s,days,weeks}}
 export function compensate(balance:number,n:number){return LIMIT-Math.max(0,-balance)/Math.max(1,n)}
 export function dueAlerts(s:State,now:number){
- if(!s.active)return [];const e=elapsed(s,now),budget=Math.max(0,LIMIT-sum(s,s.active.day,now,false)),deadline=Math.min(SESSION,budget),daily=budget<SESSION,desc=daily?'30 minuten vandaag':'10 minuten per pauze',prefs=notificationPrefs(s);
- const alerts:[string,number,string][]=[...prefs.leads].sort((a,b)=>b-a).filter(lead=>lead<deadline||lead===90||lead===30).map(lead=>[lead===90?'8.5':lead===30?'9.5':'lead-'+lead,Math.max(0,deadline-lead), 'Nog '+alertDuration(Math.ceil(Math.max(0,deadline-e)))+' tot '+desc+'.']);
+ if(!s.active)return [];const e=elapsed(s,now),budget=Math.max(0,LIMIT-sum(s,s.active.day,now,false)),deadline=Math.min(SESSION,budget),daily=budget<SESSION,desc=daily?'je 30 minuten voor vandaag op zijn':'je 10 minuten in pauze bent',prefs=notificationPrefs(s);
+ const alerts:[string,number,string][]=[...prefs.leads].sort((a,b)=>b-a).filter(lead=>lead<deadline||lead===90||lead===30).map(lead=>[lead===90?'8.5':lead===30?'9.5':'lead-'+lead,Math.max(0,deadline-lead), 'Nog '+alertDuration(Math.ceil(Math.max(0,deadline-e)))+' voordat '+desc+'.']);
  if(prefs.session)alerts.push(['10',SESSION,'Je bent nu 10 minuten in pauze.']);
  if(prefs.budget)alerts.push(['budget',budget,'Je hebt vandaag 30 minuten gepauzeerd.']);
  return alerts.filter(([id,limit])=>e>=limit&&!s.alerts.includes(id)).sort((a,b)=>a[1]-b[1]);
@@ -59,7 +59,7 @@ function alertDuration(seconds:number){const m=Math.floor(seconds/60),r=seconds%
 export function currentPauseAlert(s:State,now:number,due:ReturnType<typeof dueAlerts>){
  const last=due.at(-1);return last&&(last[0]==='10'||last[0]==='budget'||timerStatus(s,now).left>0)?last:null;
 }
-export function alertTitle(id:string){return id==='10'?'10 minuten gepauzeerd':id==='budget'?'Je 30 minuten zijn op':'Je pauzetijd loopt bijna af'}
+export function alertTitle(id:string){return id==='10'?'10 minuten gepauzeerd':id==='budget'?'Je 30 minuten zijn op':'Bijna aan je pauzelimiet'}
 /** Best-effort once per day; no outdated reminders after the shift. */
 export function dueShiftReminder(s:State,now:number){
  const day=datekey(new Date(now)),lead=notificationPrefs(s).shiftLead,w=workdayStatus(s,now);
@@ -156,7 +156,7 @@ export function setEarlyEnd(s:State,k:string,end:string|null):State{
 
 /** Whole-week commands deliberately stop at legacy conflicting month presets until the user chooses one. */
 export function weekAction(s:State,k:string){
- const all=wholeWeek(k),preset=weekPreset(s,k),conflict=all.some(d=>s.weeks[monthRowKey(d)]!==undefined&&s.weeks[monthRowKey(d)]!==preset);
+ const all=wholeWeek(k),preset=weekPreset(s,k),conflict=all.some(d=>{const assigned=s.weeks[monthRowKey(d)]??s.days[d]?.shift;return assigned!==undefined&&assigned!==preset});
  const keys=weekWorkKeys(all,preset).filter(d=>!effectiveAbsence(s,d));
  return {all,preset,conflict,keys,clear:keys.length>0&&keys.every(d=>plannedWorkday(s,d))};
 }
@@ -165,12 +165,12 @@ export function applyWeekAction(s:State,k:string,clear:boolean):State{
  if(a.conflict||!a.keys.length||a.clear!==clear)return s;
  if(clear)return bulk(s,a.keys,k);
  const synced=shiftWeek(s,k,a.all,a.preset);
- return bulk(synced,a.keys,k);
+ return a.keys.every(d=>plannedWorkday(synced,d))?synced:bulk(synced,a.keys,k);
 }
 export type ClearedDays=Partial<State['days']>;
 /** Restore only missing entries, without overwriting newer edits or a changed shift. */
 export function restoreClearedDays(s:State,removed:ClearedDays):State{
  const days={...s.days};let changed=false;
- for(const [k,v] of Object.entries(removed))if(v&&!days[k]&&weekPreset(s,k)===v.shift&&!isPaidFree(s,k)&&!isZotteSunday(s,k)){days[k]=v;changed=true}
+ for(const [k,v] of Object.entries(removed))if(v&&!days[k]&&(s.weeks[monthRowKey(k)]??v.shift)===v.shift&&!isPaidFree(s,k)&&!isZotteSunday(s,k)){days[k]=v;changed=true}
  return changed?{...s,days}:s;
 }
