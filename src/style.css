@@ -112,3 +112,16 @@ main.secondary-page:not(.has-timer-dock){padding-bottom:calc(68px + env(safe-are
 
 /* Zotte: paid Wednesday is a quiet, distinct non-working day, not annual leave. */
 .calendar-panel .day[data-paid-free='true']{background:var(--paper);color:var(--muted);box-shadow:inset 0 0 0 1px var(--line)}.paid-free-mark{font-size:10px;font-weight:650;line-height:15px;letter-spacing:.3px}.calendar-panel .day[data-paid-free='true'].picked{outline-color:var(--accent)}
+
+/* Readable Today: spend available height on hierarchy rather than tiny labels. */
+main.today-page{--today-gap:clamp(7px,1.35dvh,15px);padding-top:calc(10px + env(safe-area-inset-top))}
+.today-page header{margin-bottom:var(--today-gap)}.today-page header h1{font-size:29px}.today-page header .muted{font-size:14px}
+.today-layout{gap:var(--today-gap)}.compact-hero{padding-block:3px 4px}.compact-hero .ring{width:clamp(155px,calc(100dvh - 540px),205px);margin:0 auto 8px}.compact-hero .number{font-size:clamp(40px,6.3dvh,52px)}.compact-hero .inside{gap:6px}.compact-hero .inside>.muted:first-child,.ring-caption{font-size:14px}.hero-hint{font-size:13px;line-height:1.4;margin:0 auto;max-width:100%}
+.work-grid{padding-block:12px}.work-cell .muted,.compact-metrics .muted{font-size:13px;line-height:1.35}.work-cell strong{font-size:clamp(23px,6vw,29px);margin-top:5px}.work-cell .work-paused{font-size:24px}
+.compact-metrics{padding:10px 12px;gap:8px}.compact-metrics strong{font-size:24px;margin-top:5px}.metric-debt{font-size:12px}
+.today-layout .shift-summary{min-height:48px}.today-layout .shift-summary-status,.today-layout .shift-summary-action{font-size:14px}.today-history{padding-top:3px}.history-title{font-size:16px}.history-title .muted,.add-log,.history-empty,.latest-log .muted,.latest-log strong{font-size:14px}.latest-log{gap:8px}
+.dock-action.running{background:var(--accent);color:white;box-shadow:inset 0 0 0 1px #ffffff26}.dock-action.running .dock-urgent{color:#fff3d4}.outside-confirm{margin-top:16px}
+.calendar-day-cell{display:flex;flex-direction:column;min-width:0;gap:4px}.calendar-day-cell>.day{width:100%;flex-shrink:0}.day-hours{display:flex;flex-direction:column;justify-content:center;align-items:center;min-height:27px;font-size:12px;line-height:1.15;font-weight:500;letter-spacing:0;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--ink)}.day-hours span:first-child{color:var(--muted)}.calendar-day-cell .day[data-paid-free='true']+.day-hours{font-size:10px}
+@media(min-height:780px){main.today-page{padding-top:calc(15px + env(safe-area-inset-top))}.today-layout{gap:16px}.compact-hero .ring{width:205px}.work-grid{padding-block:15px}.compact-metrics{padding-block:14px}}
+@media(max-height:650px){main.today-page{--today-gap:6px;padding-top:calc(4px + env(safe-area-inset-top))}.compact-hero .ring{width:150px;margin-bottom:4px}.compact-hero .number{font-size:40px}.work-grid{padding-block:7px}.compact-metrics{padding-block:6px}.today-layout .shift-summary{min-height:44px}}
+@media(max-width:350px){.today-layout .shift-summary-status,.today-layout .shift-summary-action,.work-cell .muted,.compact-metrics .muted{font-size:12px}.work-cell strong{font-size:22px}.day-hours{font-size:11px}}
