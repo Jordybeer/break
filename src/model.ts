@@ -10,7 +10,7 @@ export const SHIFT_LEADS=[0,5,15,30,60] as const;
 export type NotificationPrefs={leads:number[];session:boolean;budget:boolean;shiftLead:number;smart?:boolean};
 export const DEFAULT_NOTIFICATIONS:NotificationPrefs={leads:[90,30],session:true,budget:true,shiftLead:0};
 export function notificationPrefs(s:State):NotificationPrefs{return s.notificationPrefs??DEFAULT_NOTIFICATIONS}
-export type State = {logs:Log[];active:Active|null;days:Record<string,{s:DayState;shift:Shift;zotteOnly?:boolean}>;weeks:Record<string,Shift>;absences?:Record<string,Absence>;endOverrides?:Record<string,string|null>;notificationPrefs?:NotificationPrefs;shiftNoticeDay?:string;lunches?:Record<string,string|null>;zotteFreeDays?:Record<string,number>;smartNotice?:{day:string;anchor:number;at:number};alerts:string[];goal:number;[key:string]:unknown};
+export type State = {logs:Log[];active:Active|null;days:Record<string,{s:DayState;shift:Shift;zotteOnly?:boolean}>;weeks:Record<string,Shift>;absences?:Record<string,Absence>;endOverrides?:Record<string,string|null>;notificationPrefs?:NotificationPrefs;shiftNoticeDay?:string;lunches?:Record<string,string|null>;zotteFreeDays?:Record<string,number>;officeDays?:[number,number]|null;smartNotice?:{day:string;anchor:number;at:number};alerts:string[];goal:number;[key:string]:unknown};
 export const initial = ():State => ({logs:[],active:null,days:{},weeks:{},alerts:[],goal:30});
 export function parseState(raw:string|null):State {
  if(raw===null)return initial();
@@ -23,12 +23,21 @@ export function parseState(raw:string|null):State {
  if(s.notificationPrefs!==undefined){const n=s.notificationPrefs;if(!n||!Array.isArray(n.leads)||n.leads.some(v=>!ALERT_LEADS.includes(v as typeof ALERT_LEADS[number]))||new Set(n.leads).size!==n.leads.length||typeof n.session!=='boolean'||typeof n.budget!=='boolean'||(n.smart!==undefined&&typeof n.smart!=='boolean')||!SHIFT_LEADS.includes(n.shiftLead as typeof SHIFT_LEADS[number]))throw Error('Ongeldige meldingsinstellingen')}
  if(s.lunches!==undefined&&(!s.lunches||typeof s.lunches!=='object'||Array.isArray(s.lunches)||Object.entries(s.lunches).some(([k,v])=>!validDateKey(k)||(v!==null&&!validClock(v)))))throw Error('Ongeldige lunchtijd');
  if(s.zotteFreeDays!==undefined&&(!s.zotteFreeDays||typeof s.zotteFreeDays!=='object'||Array.isArray(s.zotteFreeDays)||Object.entries(s.zotteFreeDays).some(([k,v])=>!validDateKey(k)||![1,2,3,4,5].includes(v))))throw Error('Ongeldige vrije dag');
+ if(s.officeDays!==undefined&&s.officeDays!==null&&!validOfficeDays(s.officeDays))throw Error('Kies twee verschillende kantoordagen.');
  if(s.smartNotice!==undefined&&(!s.smartNotice||!validDateKey(s.smartNotice.day)||!Number.isFinite(s.smartNotice.anchor)||!Number.isFinite(s.smartNotice.at)))throw Error('Ongeldige pauzemelding');
  if(s.shiftNoticeDay!==undefined&&!validDateKey(s.shiftNoticeDay))throw Error('Ongeldige shiftmelding');
  const valid=(x:unknown):x is Active=>!!x&&typeof x==='object'&&typeof (x as Active).day==='string'&&Number.isFinite((x as Active).start);
  if(s.active!==null&&!valid(s.active))throw Error('Ongeldige actieve pauze');
  if(s.logs.some(x=>!valid(x)||typeof x.id!=='string'||!Number.isFinite(x.end)||x.end<x.start))throw Error('Ongeldige historiek');
  return s;
+}
+function validOfficeDays(days:unknown):days is [number,number]{
+ return Array.isArray(days)&&days.length===2&&days[0]!==days[1]&&[days[0],days[1]].every(day=>Number.isInteger(day)&&day>=1&&day<=6);
+}
+export function setOfficeDays(s:State,days:readonly number[]|null):State{
+ if(days===null)return {...s,officeDays:null};
+ if(!validOfficeDays(days))throw Error('Kies twee verschillende kantoordagen.');
+ return {...s,officeDays:[Math.min(...days),Math.max(...days)]};
 }
 export const fmt=(n:number)=>{const x=Math.max(0,Math.floor(n));return String(Math.floor(x/60)).padStart(2,'0')+':'+String(x%60).padStart(2,'0')};
 export const signed=(n:number)=>n<0?'+'+fmt(-n):fmt(n);
@@ -47,7 +56,20 @@ export function weeksFor(d:Date){const slots:(string|null)[]=Array((new Date(d.g
 export function stats(s:State,d:Date,now:number){const days=monthDays(d),today=datekey(new Date(now)),past=days.filter(k=>k<=today&&(plannedWorkday(s,k)||s.logs.some(x=>x.day===k)||s.active?.day===k)),future=days.filter(k=>k>today&&plannedWorkday(s,k)),total=past.reduce((a,k)=>a+sum(s,k,now),0);return {days,past,future,total,avg:past.length?total/past.length:0,balance:past.length*LIMIT-total}}
 export function toggle(s:State,now:number):State {if(s.active)return {...s,logs:[...s.logs,{id:crypto.randomUUID?.()??String(now),day:s.active.day,start:s.active.start,end:Math.max(now,s.active.start)}],active:null};return {...s,active:{day:datekey(new Date(now)),start:now},alerts:[]}}
 export function cycle(s:State,k:string,_w:string):State{if(effectiveAbsence(s,k)||isPaidFree(s,k)||isZotteSunday(s,k))return s;const days={...s.days},shift=weekPreset(s,k);if(isDormantSaturday(s,k)){days[k]={s:days[k].s,shift,zotteOnly:false};return {...s,days}}const n=((days[k]?.s||0)+1)%3;if(n===0)delete days[k];else days[k]={...days[k],s:n as DayState,shift,...(dateOf(k).getDay()===6?{zotteOnly:days[k]?.zotteOnly??(shift==='zotte')}:{})};return {...s,days}}
-export function bulk(s:State,keys:string[],_w:string):State{keys=keys.filter(k=>!effectiveAbsence(s,k)&&!isPaidFree(s,k)&&!isZotteSunday(s,k));if(!keys.length)return s;const days={...s.days},clear=keys.every(k=>plannedWorkday(s,k));for(const k of keys){if(clear)delete days[k];else if(!plannedWorkday(s,k)){const shift=weekPreset(s,k);days[k]={s:days[k]?.s??1,shift,...(dateOf(k).getDay()===6?{zotteOnly:shift==='zotte'}:{})}}}return {...s,days}}
+export function bulk(s:State,keys:string[],_w:string):State{
+ keys=keys.filter(k=>!effectiveAbsence(s,k)&&!isPaidFree(s,k)&&!isZotteSunday(s,k));
+ if(!keys.length)return s;
+ const days={...s.days},clear=keys.every(k=>plannedWorkday(s,k));
+ for(const k of keys){
+  if(clear)delete days[k];
+  else if(!plannedWorkday(s,k)){
+   const shift=weekPreset(s,k),weekday=dateOf(k).getDay();
+   const location=days[k]?.s??(s.officeDays?.includes(weekday)?2:1);
+   days[k]={s:location,shift,...(weekday===6?{zotteOnly:shift==='zotte'}:{})};
+  }
+ }
+ return {...s,days};
+}
 export function shiftWeek(s:State,w:string,_keys:string[],shift:Shift):State{const days={...s.days},weeks={...s.weeks};for(const k of wholeWeek(w)){weeks[monthRowKey(k)]=shift;if(days[k]){const old=days[k];days[k]={...old,shift,...(dateOf(k).getDay()===6?{zotteOnly:old.zotteOnly??(old.shift==='zotte')}:{})}}}return {...s,days,weeks}}
 export function compensate(balance:number,n:number){return LIMIT-Math.max(0,-balance)/Math.max(1,n)}
 export function dueAlerts(s:State,now:number){

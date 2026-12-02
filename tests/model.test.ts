@@ -50,7 +50,7 @@ test('new optional settings are validated and legacy backups remain valid',()=>{
 import {currentPauseAlert} from '../src/model';
 test('expired advance notifications are consumed without displaying stale guidance',()=>{const s={...toggle(initial(),t),notificationPrefs:{leads:[120],session:false,budget:false,shiftLead:0}};const due=dueAlerts(s,t+480000);assert.equal(due[0][2],'Nog 2 min voordat je 10 minuten in pauze bent.');assert.equal(currentPauseAlert(s,t+480000,due)?.[0],'lead-120');assert.equal(currentPauseAlert(s,t+610000,dueAlerts(s,t+610000)),null);const atLimit={...s,notificationPrefs:{...s.notificationPrefs,session:true}};assert.equal(currentPauseAlert(atLimit,t+610000,dueAlerts(atLimit,t+610000))?.[0],'10')});
 
-import {weekAction,applyWeekAction,restoreClearedDays} from '../src/model';
+import {weekAction,applyWeekAction,restoreClearedDays,setOfficeDays} from '../src/model';
 test('whole-week fill includes adjacent-month Saturday and respects absences',()=>{const mon='2026-12-28',sat='2027-01-02';let s=shiftWeek(initial(),mon,[],'zotte');s=cycle(s,mon,mon);s=cycle(s,mon,mon);s=setAbsence(s,['2026-12-29'],'leave');s=applyWeekAction(s,mon,false);assert.equal(s.days[mon].s,2);assert.equal(plannedWorkday(s,sat),true);assert.equal(plannedWorkday(s,'2026-12-29'),false);assert.equal(plannedWorkday(s,'2026-12-30'),false);assert.equal(weekAction(s,'2027-01-01').clear,true);assert.equal(weekAction(s,mon).keys.length,4)});
 test('clear and undo preserve exact work locations and avoid overwriting newer edits',()=>{const mon='2026-12-07',tue='2026-12-08';let s=applyWeekAction(initial(),mon,false);s=cycle(s,tue,mon);const saved={...s.days};s=applyWeekAction(s,mon,true);assert.equal(s.days[tue],undefined);assert.deepEqual(restoreClearedDays(s,saved).days,saved);s=cycle(s,tue,mon);assert.equal(restoreClearedDays(s,saved).days[tue].s,1);s=shiftWeek(s,mon,[],'late');assert.equal(restoreClearedDays(s,saved).days[mon],undefined)});
 test('legacy conflicting split week requires an explicit shift choice before bulk edits',()=>{const s={...initial(),weeks:{'2026-12-28':'zotte' as const,'2027-01-01':'day' as const}};assert.equal(weekAction(s,'2026-12-28').conflict,true);assert.equal(applyWeekAction(s,'2026-12-28',false),s);const aligned=shiftWeek(s,'2026-12-28',[],'zotte');assert.equal(weekAction(aligned,'2027-01-01').conflict,false);assert.equal(plannedWorkday(applyWeekAction(aligned,'2027-01-01',false),'2027-01-02'),true)});
@@ -86,3 +86,27 @@ test('manual registration is warned in first/last half hour and around known lun
 test('unused time settles at exact effective shift end, including early departure',()=>{let s=cycle(initial(),day,day);s=setEarlyEnd(s,day,'12:30');s={...s,logs:[{id:'x',day,start:timeAt(day,'10:00'),end:timeAt(day,'10:09')}]};const end=timeAt(day,'12:30');assert.equal(budgetSummary(s,month,end-1).open,true);assert.equal(budgetSummary(s,month,end-1).balance,0);const final=budgetSummary(s,month,end);assert.equal(final.open,false);assert.equal(final.balance,1260);assert.equal(final.project,540);assert.equal(budgetSummary(s,month,end+86400000).balance,1260)});
 test('running pause after shift end remains provisional and settles when stopped',()=>{const s=cycle(initial(),day,day),end=timeAt(day,'17:00'),a=toggle(s,end-120000);assert.equal(budgetSummary(a,month,end).open,true);assert.equal(budgetSummary(a,month,end).balance,0);const b=toggle(a,end+60000);assert.equal(budgetSummary(b,month,end+60000).open,false);assert.equal(budgetSummary(b,month,end+60000).balance,1620)});
 test('unplanned logged day remains provisional until date changes',()=>{const s={...initial(),logs:[{id:'x',day,start:t-300000,end:t}]};assert.equal(budgetSummary(s,month,t).open,true);assert.equal(budgetSummary(s,month,t).balance,0);assert.equal(budgetSummary(s,month,t+86400000).balance,1500)});
+
+test('week fill uses exactly two configured office weekdays only for new workdays',()=>{
+ const mon='2026-12-28',tue='2026-12-29',wed='2026-12-30',thu='2026-12-31',fri='2027-01-01',sat='2027-01-02';
+ assert.throws(()=>setOfficeDays(initial(),[1]));
+ assert.throws(()=>setOfficeDays(initial(),[1,1]));
+ assert.throws(()=>setOfficeDays(initial(),[1,2,3]));
+ const prefs=setOfficeDays(initial(),[5,2]);
+ assert.deepEqual(parseState(JSON.stringify(prefs)).officeDays,[2,5]);
+ assert.throws(()=>parseState(JSON.stringify({...prefs,officeDays:[2,7]})));
+ let state=cycle(prefs,tue,mon);
+ state=cycle(cycle(state,thu,mon),thu,mon);
+ const filled=applyWeekAction(state,mon,false);
+ assert.equal(filled.days[mon].s,1);
+ assert.equal(filled.days[tue].s,1);
+ assert.equal(filled.days[wed].s,1);
+ assert.equal(filled.days[thu].s,2);
+ assert.equal(filled.days[fri].s,2);
+ assert.equal(filled.days[sat],undefined);
+ const zotte=setOfficeDays(shiftWeek(initial(),mon,[],'zotte'),[3,6]);
+ const zotteFilled=applyWeekAction(zotte,mon,false);
+ assert.equal(zotteFilled.days[wed],undefined);
+ assert.equal(zotteFilled.days[sat].s,2);
+ assert.equal(applyWeekAction(setOfficeDays(prefs,null),mon,false).days[tue].s,1);
+});

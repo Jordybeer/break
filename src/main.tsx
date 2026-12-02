@@ -1,7 +1,7 @@
 import {useState,useEffect,useRef,useCallback,useMemo, type FormEvent, type ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
 import {motion,AnimatePresence,MotionConfig} from 'motion/react';
-import {KEY,LIMIT,SESSION,initial,parseState,fmt,signed,datekey,dateOf,clock,localTime,presets,elapsed,sum,monthDays,weeksFor,stats,toggle,cycle,bulk,shiftWeek,compensate,dueAlerts,validLog,budgetSummary,timerStatus,workdayStatus,workMinutes,plannedWorkday,absenceLabel,setAbsence,weekPreset,shiftTimes,isPaidFree,isZotteSunday,weekWorkKeys,effectiveAbsence,isDormantSaturday,effectiveShiftTimes,hasEarlyEnd,setEarlyEnd,notificationPrefs,ALERT_LEADS,SHIFT_LEADS,alertTitle,dueShiftReminder,currentPauseAlert,lunchTimes,setLunch,zotteFreeDay,setZotteFreeDay,freeDayChangeDate,wholeWeek,weekAction,applyWeekAction,restoreClearedDays,type ClearedDays,type NotificationPrefs,type Absence,type State,type Log,type Shift} from './model';
+import {KEY,LIMIT,SESSION,initial,parseState,fmt,signed,datekey,dateOf,clock,localTime,presets,elapsed,sum,monthDays,weeksFor,stats,toggle,cycle,bulk,shiftWeek,compensate,dueAlerts,validLog,budgetSummary,timerStatus,workdayStatus,workMinutes,plannedWorkday,absenceLabel,setAbsence,weekPreset,shiftTimes,isPaidFree,isZotteSunday,weekWorkKeys,effectiveAbsence,isDormantSaturday,effectiveShiftTimes,hasEarlyEnd,setEarlyEnd,notificationPrefs,ALERT_LEADS,SHIFT_LEADS,alertTitle,dueShiftReminder,currentPauseAlert,lunchTimes,setLunch,zotteFreeDay,setZotteFreeDay,setOfficeDays,freeDayChangeDate,wholeWeek,weekAction,applyWeekAction,restoreClearedDays,type ClearedDays,type NotificationPrefs,type Absence,type State,type Log,type Shift} from './model';
 import {BACKUP_KEY,persistChange,showAlert,prepareOffline,mergeBackup} from './reliability';
 import {Drawer} from '@base-ui/react/drawer';
 import NumberFlow from '@number-flow/react';
@@ -149,6 +149,32 @@ function NotificationSettings({s,mutate}:{s:State;mutate:Mutate}){
 }
 function exportData(s:State){let raw:string|null=null;try{raw=localStorage.getItem(KEY)}catch{}const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([raw??JSON.stringify(s,null,2)],{type:'application/json'}));a.download='break-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
 const weekDayNames=['Maandag','Dinsdag','Woensdag','Donderdag','Vrijdag'];
+const officeWeekdays=[...weekDayNames,'Zaterdag'];
+function OfficeDaySettings({saved,mutate}:{saved:State['officeDays'];mutate:Mutate}){
+ const [draft,setDraft]=useState<number[]|null>(null);
+ const selected=draft??saved??[];
+ const hasChanges=selected.length!==saved?.length||selected.some(day=>!saved?.includes(day));
+ const save=(days:number[]|null)=>{
+  if(!mutate(state=>setOfficeDays(state,days)))return;
+  setDraft(null);
+  toast.success(days?'Kantoordagen opgeslagen':'Vaste kantoordagen verwijderd');
+ };
+ return <section className="office-day-settings">
+  <h3>Vaste kantoordagen</h3>
+  <p className="muted" id="office-days-help">Kies twee dagen. ‘Vul week’ plant ze op kantoor als het werkdagen zijn. Eerder ingevulde dagen behouden hun werkplek.</p>
+  <div className="lead-options" role="group" aria-label="Kantoordagen" aria-describedby="office-days-help">
+   {officeWeekdays.map((name,index)=>{
+    const day=index+1,chosen=selected.includes(day);
+    return <button type="button" key={day} aria-pressed={chosen} disabled={!chosen&&selected.length===2}
+     onClick={()=>setDraft(chosen?selected.filter(value=>value!==day):[...selected,day])}>{name}</button>;
+   })}
+  </div>
+  <div className="row office-day-actions">
+   <button type="button" className="secondary" disabled={selected.length!==2||!hasChanges} onClick={()=>save(selected)}>Opslaan</button>
+   {saved&&<button type="button" className="smallbtn" onClick={()=>save(null)}>Vaste dagen wissen</button>}
+  </div>
+ </section>;
+}
 function FreeDaySelect({value,onChange}:{value:number;onChange:(v:number)=>void}){return <select aria-label="Vrije dag bij zotte shift" value={value} onChange={e=>onChange(Number(e.target.value))}>{weekDayNames.map((l,i)=><option key={l} value={i+1}>{l}</option>)}</select>}
 function Welcome({onClose,onStart,mutate}:{onClose:()=>void;onStart:()=>void;mutate:Mutate}){
  const [free,setFree]=useState<number|null>(null);
@@ -170,13 +196,13 @@ function Welcome({onClose,onStart,mutate}:{onClose:()=>void;onStart:()=>void;mut
 }
 function Settings({s,onClose,mutate,offline,keepAwake,setKeepAwake,awake}:{s:State;onClose:()=>void;mutate:Mutate;offline:string;keepAwake:boolean;setKeepAwake:(v:boolean)=>void;awake:boolean}){const [msg,setMsg]=useState(''),[pending,setPending]=useState<string|null>(null);const from=freeDayChangeDate(s,datekey(new Date()));const [page,setPage]=useState<'root'|'work'|'rules'|'advice'|'notices'|'data'>('root');
  const title={root:'Instellingen',work:'Werkregeling',rules:'Pauzes & lunch',advice:'Pauzeadvies',notices:'Meldingen',data:'App & gegevens'}[page];
- const menu=[{id:'work',icon:'shifts',label:'Werkregeling',detail:weekDayNames[zotteFreeDay(s,from)-1]+' vrij bij zotte shift'},{id:'rules',icon:'today',label:'Pauzes & lunch',detail:'30 min per dag · 10 min per pauze'},{id:'advice',icon:'spark',label:'Pauzeadvies',detail:'Geschikte momenten en je ritme'},{id:'notices',icon:'bell',label:'Meldingen',detail:'Pauzeadviesmelding '+(notificationPrefs(s).smart===false?'uit':'aan')},{id:'data',icon:'phone',label:'App & gegevens',detail:'Scherm, offline en back-up'}] as const;
+ const menu=[{id:'work',icon:'shifts',label:'Werkregeling',detail:s.officeDays?s.officeDays.map(day=>officeWeekdays[day-1]).join(' en ')+' op kantoor':weekDayNames[zotteFreeDay(s,from)-1]+' vrij bij zotte shift'},{id:'rules',icon:'today',label:'Pauzes & lunch',detail:'30 min per dag · 10 min per pauze'},{id:'advice',icon:'spark',label:'Pauzeadvies',detail:'Geschikte momenten en je ritme'},{id:'notices',icon:'bell',label:'Meldingen',detail:'Pauzeadviesmelding '+(notificationPrefs(s).smart===false?'uit':'aan')},{id:'data',icon:'phone',label:'App & gegevens',detail:'Scherm, offline en back-up'}] as const;
  const browserPermission=typeof Notification==='undefined'?null:Notification.permission;
  const permission=browserPermission===null?'Browsermeldingen niet beschikbaar':{granted:'Browsermeldingen toegestaan',denied:'Browsermeldingen geblokkeerd',default:'Browsertoestemming ontbreekt'}[browserPermission];
  const navigate=(v:typeof page)=>{if(page==='data'&&v!=='data')setPending(null);setMsg('');setPage(v)};
  return <Sheet onClose={onClose} title={title} onBack={page==='root'?undefined:()=>navigate('root')}>
- {page==='root'&&<><div className="settings-menu">{menu.map(item=><motion.button type="button" className="settings-menu-row" key={item.id} whileTap={{scale:.98}} onClick={()=>navigate(item.id)}><span className="settings-menu-icon"><Icon name={item.icon}/></span><span className="settings-menu-copy"><strong>{item.label}</strong><span className="muted">{item.detail}</span></span><Icon name="right"/></motion.button>)}</div><p className="muted settings-version">break. · v0.14.2</p></>}
- {page==='work'&&<section className="notification-settings"><label className="row notification-toggle"><span>Vrije dag bij zotte shift</span><FreeDaySelect value={zotteFreeDay(s,from)} onChange={v=>{if(mutate(x=>setZotteFreeDay(x,freeDayChangeDate(x,datekey(new Date())),v)))toast.success('Vrije dag aangepast',{description:'Controleer je planning.'})}}/></label><p className="muted">Geldt vanaf {dateOf(from).toLocaleDateString('nl-BE',{weekday:'short',day:'numeric',month:'short'})}. Eerdere weken blijven ongewijzigd. Controleer je planning.</p></section>}
+ {page==='root'&&<><div className="settings-menu">{menu.map(item=><motion.button type="button" className="settings-menu-row" key={item.id} whileTap={{scale:.98}} onClick={()=>navigate(item.id)}><span className="settings-menu-icon"><Icon name={item.icon}/></span><span className="settings-menu-copy"><strong>{item.label}</strong><span className="muted">{item.detail}</span></span><Icon name="right"/></motion.button>)}</div><p className="muted settings-version">break. · v0.14.3</p></>}
+ {page==='work'&&<><section className="notification-settings"><label className="row notification-toggle"><span>Vrije dag bij zotte shift</span><FreeDaySelect value={zotteFreeDay(s,from)} onChange={v=>{if(mutate(x=>setZotteFreeDay(x,freeDayChangeDate(x,datekey(new Date())),v)))toast.success('Vrije dag aangepast',{description:'Controleer je planning.'})}}/></label><p className="muted">Geldt vanaf {dateOf(from).toLocaleDateString('nl-BE',{weekday:'short',day:'numeric',month:'short'})}. Eerdere weken blijven ongewijzigd. Controleer je planning.</p></section><OfficeDaySettings saved={s.officeDays} mutate={mutate}/></>}
  {page==='rules'&&<><div className="settings-limits"><div><span className="muted">Per dag</span><strong>30 min</strong></div><div><span className="muted">Per pauze</span><strong>10 min</strong></div></div><div className="settings-rule-copy"><h3>Lunch</h3><p className="muted">Vul je toegewezen lunch van 30 minuten in op Vandaag. Als je gesprek uitloopt, tik je op de lunchtijd om die te verschuiven.</p><h3>Wanneer mag je pauzeren?</h3><p className="muted">Niet in de eerste of laatste 30 minuten van je shift, en niet in de 30 minuten vóór of na lunch.</p></div></>}
  {page==='advice'&&<div className="settings-rule-copy"><p className="muted">Break. stelt een flexibel startmoment en een duur voor, rekening houdend met je shift, lunch en vorige pauzes. Je hoeft je 30 minuten niet op te maken.</p><h3>Je persoonlijke ritme</h3><p className="muted">Na meer geregistreerde werkdagen past het advies zich geleidelijk aan. Zonder toegewezen lunch wordt geen tijdsblok voorgesteld.</p><button className="settings-link" onClick={()=>navigate('notices')}>Pauzemeldingen aanpassen <Icon name="right"/></button></div>}
  {page==='notices'&&<><div className="notification-delivery"><strong>{permission}</strong>{browserPermission==='denied'&&<p className="muted">Sta meldingen toe in je browserinstellingen om te testen.</p>}{browserPermission!==null&&browserPermission!=='denied'&&<button className="smallbtn" onClick={async()=>{try{const p=await Notification.requestPermission();if(p!=='granted'){setMsg('Meldingen niet toegestaan');return;}setMsg(await showAlert('Je waarschuwingen staan klaar.','Meldingen werken','break-test')?'Testmelding verstuurd.':'Toestemming gegeven, maar melding niet beschikbaar. Voeg break. toe aan je beginscherm.')}catch{setMsg('Niet beschikbaar in deze browser.')}}}>{browserPermission==='granted'?'Testmelding sturen':'Toestaan en testen'}</button>}</div>{msg&&<p className="muted settings-feedback" role="status">{msg}</p>}<NotificationSettings s={s} mutate={mutate}/></>}
