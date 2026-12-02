@@ -71,10 +71,10 @@ export function dueShiftReminder(s:State,now:number){
 }
 export function validLog(s:State,log:Log,now:number){return Number.isFinite(log.start)&&Number.isFinite(log.end)&&log.end>log.start&&log.end<=now&&!s.logs.some(x=>x.id!==log.id&&log.start<x.end&&log.end>x.start)&&!(s.active&&log.end>s.active.start)}
 
-/** Today's unused allowance is not earned reserve. Today's excess counts immediately. */
+/** Today's unused time settles at the actual shift end; an active or unplanned day stays provisional. Excess counts immediately. */
 export function budgetSummary(s:State,month:Date,now:number){
- const st=stats(s,month,now),today=datekey(new Date(now)),open=st.past.includes(today),used=open?sum(s,today,now):0;
- const settled=st.past.filter(k=>k!==today),closedBalance=settled.reduce((a,k)=>a+LIMIT-sum(s,k,now),0);
+ const st=stats(s,month,now),today=datekey(new Date(now)),open=st.past.includes(today)&&(workdayStatus(s,now).phase!=='done'||s.active?.day===today),used=open?sum(s,today,now):0;
+ const settled=st.past.filter(k=>k!==today||!open),closedBalance=settled.reduce((a,k)=>a+LIMIT-sum(s,k,now),0);
  const balance=closedBalance-Math.max(0,used-LIMIT);
  const projectedTotal=st.total+st.future.length*LIMIT+(open?Math.max(0,LIMIT-used):0);
  const count=st.past.length+st.future.length;
