@@ -90,17 +90,26 @@ export function nextPause(s:State,now:number,trend?:PauseTrend){
  const preference=trend??pauseTrend(s,day),duration=Math.min(10,remaining,Math.max(3,Math.round(preference.preference)));
  const gap=gapPreference(s,day)+(last?Math.max(-10,Math.min(10,((last.end-last.start)/MIN-7)*2)):0);
  const round=(t:number)=>Math.ceil(t/(5*MIN))*5*MIN;
+ let fallback:{day:string;anchor:number;start:number;end:number;duration:number}|null=null;
  for(const [a,b] of legalPauseWindows(s,day)){
   if(b<=now)continue;
   const afterLunch=a>=lunch[1],anchor=Math.max(timeAt(day,shift[0]),last?.end??0,afterLunch?lunch[1]:0);
   const preferred=round(Math.max(a,anchor+gap*MIN));
-  let earliest=Math.max(a,preferred-10*MIN,anchor+45*MIN);
+  const minimumStart=Math.max(a,anchor+45*MIN);
+  let earliest=Math.max(minimumStart,preferred-10*MIN);
   let latest=Math.min(b-duration*MIN,preferred+10*MIN);
   if(now>latest&&now>=earliest){const retry=Math.max(a,earliest,Math.floor(now/(5*MIN))*5*MIN);earliest=retry;latest=Math.min(b-duration*MIN,retry+15*MIN)}
-  if(latest<earliest||latest<now)continue;
-  return {day,anchor,start:earliest,end:latest,duration};
+  if(latest>=earliest&&latest>=now)return {day,anchor,start:earliest,end:latest,duration};
+  if(fallback)continue;
+
+  // Keep one alternative in case no preferred interval fits.
+  const firstStart=Math.ceil(minimumStart/MIN)*MIN;
+  const fallbackDuration=Math.min(duration,Math.floor((b-Math.max(now,firstStart))/MIN));
+  if(fallbackDuration<2)continue;
+  const lastStart=b-fallbackDuration*MIN;
+  fallback={day,anchor,start:Math.max(firstStart,lastStart-10*MIN),end:lastStart,duration:fallbackDuration};
  }
- return null;
+ return fallback;
 }
 export function smartPauseReminder(s:State,now:number,advice=nextPause(s,now)){
  if(notificationPrefs(s).smart===false||!advice||now<advice.start||now>advice.end)return null;
