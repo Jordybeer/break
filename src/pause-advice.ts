@@ -62,7 +62,7 @@ export function pauseAdvice(s:State,now:number,trend?:PauseTrend){
  return {parts:best,label,learned:pattern.learned,contextual:pattern.contextual};
 }
 
-const MIN=60000, BUFFER=30*MIN;
+const MIN=60000, BUFFER=30*MIN, PREFERRED_LUNCH_BUFFER=45*MIN;
 export function legalPauseWindows(s:State,day:string):[number,number][]{
  const shift=effectiveShiftTimes(s,day),lunch=lunchTimes(s,day);
  if(!shift||!lunch)return [];
@@ -98,6 +98,10 @@ export function nextPause(s:State,now:number,trend?:PauseTrend){
   const minimumStart=Math.max(a,anchor+45*MIN);
   let earliest=Math.max(minimumStart,preferred-10*MIN);
   let latest=Math.min(b-duration*MIN,preferred+10*MIN);
+  if(!afterLunch){
+   const preferredLatest=Math.min(latest,lunch[0]-PREFERRED_LUNCH_BUFFER-duration*MIN);
+   if(preferredLatest>=Math.max(earliest,now))latest=preferredLatest;
+  }
   if(now>latest&&now>=earliest){const retry=Math.max(a,earliest,Math.floor(now/(5*MIN))*5*MIN);earliest=retry;latest=Math.min(b-duration*MIN,retry+15*MIN)}
   if(latest>=earliest&&latest>=now)return {day,anchor,start:earliest,end:latest,duration};
   if(fallback)continue;

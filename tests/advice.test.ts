@@ -15,6 +15,38 @@ test('no advice outside shift, on absences, while paused or after exhausting bud
 test('outliers do not teach an invalid preference and future/current days are ignored',()=>{const s=history([30,0.2,8,8,8]);s.logs.push({id:'today',day,start:at('09:00'),end:at('10:00')});const t=pauseTrend(s,day);assert.equal(t.preference,8);assert.equal(t.samples,6);assert.ok(t.allMean!>480);assert.equal(t.days,5)});
 test('location preference requires sufficient data and ignores leave days',()=>{let s=history([5,5,5,10,10,10]);for(const k of Object.keys(s.days).filter(k=>k!==day).sort().slice(0,3))s.days[k]={s:2,shift:'day'};assert.equal(pauseTrend(s,day).contextual,true);assert.equal(pauseTrend(s,day).preference,5);const recent=Object.keys(s.days).filter(k=>k!==day&&s.days[k].s===1);s=setAbsence(s,[recent[0]],'holiday');assert.equal(pauseTrend(s,day).contextual,false)});
 
+const earlyShift = setLunch(setShiftEnd({
+ ...base,
+ days:{[day]:{s:1,shift:'early'}},
+ logs:[
+  {id:'first',day,start:at('08:31'),end:at('08:41')},
+  {id:'second',day,start:at('08:49'),end:at('08:54')},
+  {id:'last',day,start:at('09:30'),end:at('09:38')},
+ ],
+},day,'12:30'),day,'12:00');
+
+test('prefer a full break ending at least 45 minutes before lunch when the usual interval allows it',()=>{
+ assert.deepEqual(nextPause(earlyShift,at('10:45')),{
+  day,anchor:at('09:38'),start:at('11:00'),end:at('11:08'),duration:7,
+ });
+});
+
+test('keep the usual suggestion after the preferred pre-lunch start times pass',()=>{
+ assert.deepEqual(nextPause(earlyShift,at('11:08')+1000),{
+  day,anchor:at('09:38'),start:at('11:00'),end:at('11:20'),duration:7,
+ });
+});
+
+test('keep the usual suggestion when no full break fits 45 minutes before lunch',()=>{
+ const later={...earlyShift,logs:[
+  ...earlyShift.logs.slice(0,-1),
+  {id:'last',day,start:at('09:40'),end:at('09:48')},
+ ]};
+ assert.deepEqual(nextPause(later,at('10:45')),{
+  day,anchor:at('09:48'),start:at('11:10'),end:at('11:23'),duration:7,
+ });
+});
+
 const lateShift = setLunch(setShiftEnd({
  ...base,
  days:{[day]:{s:1,shift:'late'}},
@@ -26,12 +58,9 @@ const lateShift = setLunch(setShiftEnd({
 },day,'22:30'),day,'18:00');
 
 test('a late preferred interval still allows one earlier break within the 05:50 budget',()=>{
- const advice=nextPause(lateShift,at('20:31'));
- assert.ok(advice,'a five-minute break fits before the 22:00 buffer');
- assert.equal(advice.duration,5);
- assert.ok(advice.start>=at('21:15')+51000);
- assert.ok(advice.end>=advice.start);
- assert.ok(advice.end+5*60000<=at('22:00'));
+ assert.deepEqual(nextPause(lateShift,at('20:31')),{
+  day,anchor:at('20:30')+51000,start:at('21:45'),end:at('21:55'),duration:5,
+ });
 });
 
 test('late advice shortens a break to the time left before the shift buffer',()=>{
