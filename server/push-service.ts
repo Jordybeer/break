@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { DAY_MS, DEVICE_ID, JOB_ID, decodeBase64Url, isRecord, parseJobs, parseSubscription, readJson } from "./push-input.ts";
-import type { PushJob, Subscription } from "./push-input.ts";
+import { DAY_MS, DEVICE_ID, JOB_ID, decodeBase64Url, isRecord, parseJobs, parseSubscription, readJson } from "./push-input.js";
+import type { PushJob, Subscription } from "./push-input.js";
 
 const TEST_COOLDOWN_MS = 10_000;
 const TEST_EXPIRY_MS = 45_000;

@@ -1,6 +1,6 @@
 import { createECDH, createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
-import { DEVICE_ID, decodeBase64Url, isRecord } from "./push-input.ts";
-import type { QueueMessage } from "./push-service.ts";
+import { DEVICE_ID, decodeBase64Url, isRecord } from "./push-input.js";
+import type { QueueMessage } from "./push-service.js";
 
 export const PUSH_TOPIC = "break-polish-web-push";
 

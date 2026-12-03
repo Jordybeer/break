@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { createECDH } from "node:crypto";
 import test from "node:test";
-import { createPushService } from "../server/push-service.ts";
-import type { Device, QueueMessage } from "../server/push-service.ts";
+import { createPushService } from "../server/push-service.js";
+import type { Device, QueueMessage } from "../server/push-service.js";
 
 const origin = "https://polish.jordy.beer";
 const url = origin + "/api/push";

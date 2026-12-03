@@ -1,3 +1,3 @@
-import { consumePush } from "../server/push-runtime.ts";
+import { consumePush } from "../server/push-runtime.js";
 
 export default { fetch: consumePush };

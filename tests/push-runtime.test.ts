@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { createECDH } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import test from "node:test";
-import { getPushConfig, queueTiming, signedQueueMessages } from "../server/push-configuration.ts";
+import { getPushConfig, queueTiming, signedQueueMessages } from "../server/push-configuration.js";
 
 const pair = createECDH("prime256v1");
 pair.setPrivateKey(Buffer.alloc(32, 1));
@@ -44,4 +50,38 @@ test("rounds queue delay up and keeps the queue record without extending provide
   assert.deepEqual(queueTiming(1000, 1501, 31501), { delaySeconds: 1, retentionSeconds: 60 });
   assert.deepEqual(queueTiming(1000, 101000, 401000), { delaySeconds: 100, retentionSeconds: 400 });
   assert.deepEqual(queueTiming(1000, 500, 1500), { delaySeconds: 0, retentionSeconds: 60 });
+});
+
+test("compiled Web Push endpoints load in native Node without TypeScript sources", async () => {
+  const root = new URL("../", import.meta.url);
+  const out = await mkdtemp(join(tmpdir(), "break-push-runtime-"));
+  try {
+    await writeFile(join(out, "package.json"), '{"type":"module"}');
+    await symlink(fileURLToPath(new URL("node_modules", root)), join(out, "node_modules"), "junction");
+    for (const directory of ["api", "server"]) {
+      await mkdir(join(out, directory));
+      const source = new URL(directory + "/", root);
+      for (const name of await readdir(source)) {
+        if (!name.endsWith(".ts")) continue;
+        const input = await readFile(new URL(name, source), "utf8");
+        const { outputText } = ts.transpileModule(input, {
+          fileName: name,
+          compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+        });
+        await writeFile(join(out, directory, name.replace(/\.ts$/, ".js")), outputText);
+      }
+    }
+    const statuses = execFileSync(process.execPath, ["--input-type=module", "-e", `
+      import api from './api/push.js';
+      import queue from './api/push-dispatch.js';
+      const origin = 'https://polish.jordy.beer';
+      const get = await api.fetch(new Request(origin + '/api/push'));
+      const post = await api.fetch(new Request(origin + '/api/push', {method:'POST'}));
+      const callback = await queue.fetch(new Request(origin + '/api/push-dispatch'));
+      console.log(JSON.stringify([get.status, await get.json(), post.status, callback.status]));
+    `], { cwd: out, env: { ...process.env, VERCEL_ENV: "preview", PUSH_PREVIEW_ORIGIN: "" }, encoding: "utf8" });
+    assert.deepEqual(JSON.parse(statuses), [200, { enabled: false }, 503, 404]);
+  } finally {
+    await rm(out, { recursive: true, force: true });
+  }
 });

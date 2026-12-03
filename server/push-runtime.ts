@@ -1,9 +1,9 @@
 import { BlobPreconditionFailedError, del, get, put } from "@vercel/blob";
 import { CLOUD_EVENT_TYPE_V2BETA, QueueClient } from "@vercel/queue";
 import { sendNotification, WebPushError } from "web-push";
-import { getPushConfig, PUSH_TOPIC, queueTiming, signedQueueMessages } from "./push-configuration.ts";
-import { createPushService, JobNotDue, pushResponse } from "./push-service.ts";
-import type { Device, DeviceStore } from "./push-service.ts";
+import { getPushConfig, PUSH_TOPIC, queueTiming, signedQueueMessages } from "./push-configuration.js";
+import { createPushService, JobNotDue, pushResponse } from "./push-service.js";
+import type { Device, DeviceStore } from "./push-service.js";
 
 const config = getPushConfig(process.env);
 
