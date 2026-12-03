@@ -1,0 +1,113 @@
+import { BlobPreconditionFailedError, del, get, put } from "@vercel/blob";
+import { CLOUD_EVENT_TYPE_V2BETA, QueueClient } from "@vercel/queue";
+import { sendNotification, WebPushError } from "web-push";
+import { getPushConfig, PUSH_TOPIC, queueTiming, signedQueueMessages } from "./push-configuration.ts";
+import { createPushService, JobNotDue, pushResponse } from "./push-service.ts";
+import type { Device, DeviceStore } from "./push-service.ts";
+
+const config = getPushConfig(process.env);
+
+function privateDeviceStore(auth: NonNullable<typeof config>["blob"]): DeviceStore {
+  const path = (key: string) => "break-polish-web-push/v1/devices/" + key + ".json";
+  return {
+    async get(key) {
+      const result = await get(path(key), { ...auth, access: "private", useCache: false });
+      if (!result || result.statusCode !== 200 || !result.stream) return null;
+      return { version: result.blob.etag, value: await new Response(result.stream).json() as Device };
+    },
+    async set(key, value, version) {
+      try {
+        await put(path(key), JSON.stringify(value), {
+          ...auth,
+          access: "private",
+          contentType: "application/json",
+          addRandomSuffix: false,
+          allowOverwrite: version !== null,
+          ttlDays: 30,
+          ...(version && { ifMatch: version }),
+        });
+        return true;
+      } catch (error) {
+        if (error instanceof BlobPreconditionFailedError) return false;
+        throw error;
+      }
+    },
+    async remove(key, version) {
+      try {
+        await del(path(key), { ...auth, ifMatch: version });
+        return true;
+      } catch (error) {
+        if (error instanceof BlobPreconditionFailedError) return false;
+        throw error;
+      }
+    },
+  };
+}
+
+function initialize(options: NonNullable<typeof config>) {
+  const queue = new QueueClient({ telemetry: { isEnabled: false } });
+  const signed = signedQueueMessages(options.vapid.privateKey);
+  const service = createPushService({
+    origin: options.origin,
+    publicKey: options.vapid.publicKey,
+    store: privateDeviceStore(options.blob),
+    now: Date.now,
+    async enqueue(message, dueAt, expiresAt) {
+      const now = Date.now();
+      if (now >= expiresAt) return;
+      await queue.send(PUSH_TOPIC, signed.sign(message), {
+        ...queueTiming(now, dueAt, expiresAt),
+        idempotencyKey: "push-" + message.jobId,
+      });
+    },
+    async send(subscription, payload) {
+      const remaining = payload.expiresAt - Date.now();
+      if (remaining <= 0) return 408;
+      try {
+        const response = await sendNotification(subscription, JSON.stringify(payload), {
+          vapidDetails: options.vapid,
+          TTL: Math.floor(remaining / 1000),
+          urgency: "high",
+          timeout: Math.min(5_000, remaining),
+        });
+        return response.statusCode;
+      } catch (error) {
+        // Push provider errors may include the private endpoint and response body.
+        return error instanceof WebPushError ? error.statusCode : 503;
+      }
+    },
+  });
+  const callback = queue.handleCallback(async (payload, { topicName }) => {
+    const message = topicName === PUSH_TOPIC ? signed.verify(payload) : null;
+    if (!message) return;
+    try {
+      await service.dispatch(message);
+    } catch (error) {
+      if (error instanceof JobNotDue) throw error;
+      throw new Error("Push state temporarily unavailable");
+    }
+  }, {
+    retry: (error, { deliveryCount }) => deliveryCount >= 5
+      ? { acknowledge: true }
+      : { afterSeconds: error instanceof JobNotDue ? 1 : 3 },
+  });
+  return { service, callback };
+}
+
+const runtime = config ? initialize(config) : null;
+
+export async function push(request: Request) {
+  if (runtime) return runtime.service.handle(request);
+  return request.method === "GET"
+    ? pushResponse({ enabled: false })
+    : pushResponse({ error: "push_unavailable" }, 503);
+}
+
+export async function consumePush(request: Request) {
+  if (!runtime || request.method !== "POST" ||
+      request.headers.get("ce-type") !== CLOUD_EVENT_TYPE_V2BETA ||
+      request.headers.get("ce-vqsqueuename") !== PUSH_TOPIC) {
+    return new Response(null, { status: 404 });
+  }
+  return runtime.callback(request);
+}

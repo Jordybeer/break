@@ -3,6 +3,13 @@
   "installCommand": "npm install",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
+  "functions": {
+    "api/push-dispatch.ts": {
+      "experimentalTriggers": [
+        { "type": "queue/v2beta", "topic": "break-polish-web-push", "maxDeliveries": 5 }
+      ]
+    }
+  },
   "headers": [
     {
       "source": "/sw.js",
