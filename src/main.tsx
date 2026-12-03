@@ -293,26 +293,82 @@ function Shifts({s,now,month,onMove,mutate,onDayEdit}:{s:State;now:number;month:
 }
 function Insights({s,now,month,onMove,onEdit}:{s:State;now:number;month:Date;onMove:(n:number)=>void;onEdit:(x:Log)=>void}){
  const st=budgetSummary(s,month,now),[horizon,setHorizon]=useState(4),remaining=st.future.length,n=Math.max(1,Math.min(horizon,remaining||1)),debt=Math.max(0,-st.balance),target=compensate(st.balance,n),project=st.project;
- const [selected,setSelected]=useState<string|null>(null),selectedDay=selected&&st.days.includes(selected)?selected:null;
+ const [selected,setSelected]=useState<string|null>(null);
  const trendDay=datekey(new Date(now)),trend=useMemo(()=>pauseTrend(s,trendDay,false),[s,trendDay]);
  const chartValues=new Map(st.past.map(day=>[day,sum(s,day,now)]));
  const chartData=st.days.map(day=>({day,seconds:chartValues.get(day)??0}));
+ const latestPause=chartData.filter(entry=>entry.seconds>0).at(-1)?.day;
+ const selectedDay=selected&&st.days.includes(selected)?selected:latestPause??st.past.at(-1)??null;
  const selectedSeconds=selectedDay?chartValues.get(selectedDay):undefined;
  const selectedMinutes=selectedSeconds===undefined?0:Math.floor(selectedSeconds/60);
  const leftoverSeconds=selectedSeconds===undefined?0:Math.floor(selectedSeconds%60);
  const selectedDuration=leftoverSeconds?`${selectedMinutes} min ${leftoverSeconds} sec`:`${selectedMinutes} min`;
  const group=(t:number)=>{const ds=st.past.filter(k=>s.days[k]?.s===t);return ds.length?fmt(ds.reduce((a,k)=>a+sum(s,k,now),0)/ds.length):'—'};
- return <><MonthBar month={month} onMove={onMove}/><section className="surface"><span className="eyebrow">Maandgemiddelde</span><div className={'number '+(st.avg>LIMIT?'warn':'good')} style={{margin:'9px 0'}}>{st.past.length?fmt(st.avg):'—'}</div><p className="muted">{st.past.length} {st.past.length===1?'werkdag':'werkdagen'} {month.getFullYear()===new Date(now).getFullYear()&&month.getMonth()===new Date(now).getMonth()?'tot en met vandaag':'in deze maand'}{st.open?' · vandaag telt pas mee na je shift':''}</p> {st.past.length>0&&st.avg===LIMIT&&<p className="insight-summary">Gemiddeld 30 min per werkdag</p>}<Suspense fallback={<div className="pause-chart" aria-hidden="true"/>}>
-  <PauseChart data={chartData} selected={selectedDay} onSelect={setSelected}/>
- </Suspense>
- <div className="row chart-picker">
-  <label className="sr-only" htmlFor="insights-day">Dag in het pauzeoverzicht</label>
-  <select id="insights-day" value={selectedDay??''} onChange={event=>setSelected(event.target.value||null)}>
-   <option value="">Kies een dag</option>
-   {st.days.map(day=><option key={day} value={day}>{dateOf(day).toLocaleDateString('nl-BE',{weekday:'short',day:'numeric',month:'short'})}</option>)}
-  </select>
-  {selectedDay&&<p className="chart-detail" role="status">{selectedSeconds===undefined?'Nog niet gewerkt':selectedDuration+' gepauzeerd'}</p>}
- </div></section><div className="metrics"><Metric label={st.balance<0?'Te veel pauze':'Pauzetijd over deze maand'} value={(st.balance<0?'+':'')+fmt(Math.abs(st.balance))} detail={st.open?'Pauzetijd die je vandaag overhoudt, telt mee na je shift.':undefined} kind={st.balance<0?'warn':'good'}/><Metric label="Werkdagen over" value={remaining}/></div>{debt>0?<section className="surface"><h2>Bijsturen</h2>{remaining?<><p className="muted">Bekijk hoeveel pauzetijd je de komende werkdagen overhoudt.</p><label htmlFor="horizon">Over hoeveel werkdagen?</label><select id="horizon" value={n} onChange={e=>setHorizon(+e.target.value)}>{Array.from({length:remaining},(_,i)=>i+1).map(v=><option key={v} value={v}>{v} {v===1?'werkdag':'werkdagen'}</option>)}</select><p className="eyebrow" style={{marginTop:18}}>Pauzetijd per werkdag</p><div className={'number '+(target<0?'warn':'good')} style={{fontSize:36,margin:'8px 0'}}>{target<0?'Niet haalbaar':fmt(target)}</div><p className="muted">{target<0?'Kies meer werkdagen.':fmt(debt/n)+' minder per werkdag.'}</p></>:<p className="muted">Plan eerst je volgende werkdagen in Shiften.</p>}<p className="notice">Hou je aan de pauzeregels, ook als je nog tijd over hebt.</p></section>:null}<section className="surface rhythm-insight"><div className="row"><h2>Je pauzeritme</h2><span className="muted">{trend.days} {trend.days===1?'dag':'dagen'} met pauzes</span></div><div className="rhythm-pair"><div><span className="muted">Gem. per pauze · laatste 5 dagen</span><strong>{trend.recentMean===null?'—':fmt(trend.recentMean)}</strong></div><div><span className="muted">15 dagen daarvoor</span><strong>{trend.olderMean===null?'—':fmt(trend.olderMean)}</strong></div></div><p className="muted">{trend.learned?'Je advies houdt rekening met je pauzes en lunch.':'Met meer pauzes wordt je advies persoonlijker.'}</p><div className="rhythm-pair rhythm-context"><div><span className="muted">Thuis gemiddeld</span><strong>{group(1)}</strong></div><div><span className="muted">Kantoor gemiddeld</span><strong>{group(2)}</strong></div></div></section><section className="surface"><h2>Pauzeoverzicht</h2>{st.days.some(k=>s.logs.some(x=>x.day===k))?st.days.filter(k=>s.logs.some(x=>x.day===k)).reverse().map(k=><div key={k}><h3 style={{margin:'16px 0 5px'}}>{dateOf(k).toLocaleDateString('nl-BE',{weekday:'short',day:'numeric',month:'short'})} · {fmt(sum(s,k,now))}</h3><History logs={s.logs.filter(x=>x.day===k)} onEdit={onEdit}/></div>):<p className="muted">Nog geen pauzes.</p>}</section><p className="muted">{st.open?'Verwacht gemiddelde als je vandaag en de volgende werkdagen 30 min pauze neemt:':'Verwacht gemiddelde bij 30 min pauze per resterende werkdag:'} {st.past.length+remaining?fmt(project):'—'} gemiddeld.</p></>
+ const historyDays=st.days.filter(day=>s.logs.some(log=>log.day===day)).reverse();
+ const dayLabel=(day:string)=>dateOf(day).toLocaleDateString('nl-BE',{weekday:'short',day:'numeric',month:'short'});
+ return <>
+  <MonthBar month={month} onMove={onMove}/>
+  <section className="surface insights-chart" aria-label="Pauzes per dag">
+   <div className="insights-day">
+    <label className="sr-only" htmlFor="insights-day">Dag in het pauzeoverzicht</label>
+    <select id="insights-day" value={selectedDay??''} onChange={event=>setSelected(event.target.value)}>
+     <option value="" disabled>Kies een dag</option>
+     {st.days.map(day=><option key={day} value={day}>{dayLabel(day)}</option>)}
+    </select>
+    <p role="status">{selectedDay?(selectedSeconds===undefined?'Nog niet gewerkt':selectedDuration+' gepauzeerd'):'Nog geen pauzes'}</p>
+   </div>
+   <Suspense fallback={<div className="pause-chart" aria-hidden="true"/>}>
+    <PauseChart data={chartData} selected={selectedDay} onSelect={setSelected}/>
+   </Suspense>
+  </section>
+  <dl className="insights-metrics" aria-label="Cijfers voor deze maand">
+   <div><dt>Maandgemiddelde</dt><dd className={st.avg>LIMIT?'warn':undefined}>{st.past.length?fmt(st.avg):'—'}</dd></div>
+   <div><dt>{st.balance<0?'Te veel pauze':'Pauzetijd over'}</dt><dd className={st.balance<0?'warn':undefined}>{(st.balance<0?'+':'')+fmt(Math.abs(st.balance))}</dd></div>
+  </dl>
+  <div className="insights-disclosures">
+   <details className="insights-details">
+    <summary>Pauzehistoriek <Icon name="right"/></summary>
+    <div className="insights-details-body">
+     {historyDays.length?historyDays.map(day=><div key={day} className="insights-history-day">
+      <h3>{dayLabel(day)} <span className="muted">· {fmt(sum(s,day,now))}</span></h3>
+      <History logs={s.logs.filter(log=>log.day===day)} onEdit={onEdit}/>
+     </div>):<p className="muted">Nog geen pauzes.</p>}
+    </div>
+   </details>
+   <details className="insights-details">
+    <summary>Meer cijfers <Icon name="right"/></summary>
+    <div className="insights-details-body">
+     <dl className="insights-facts">
+      <div><dt>Werkdagen meegeteld</dt><dd>{st.past.length}</dd></div>
+      <div><dt>Werkdagen over</dt><dd>{remaining}</dd></div>
+      <div><dt>Verwacht maandgemiddelde</dt><dd>{st.past.length+remaining?fmt(project):'—'}</dd></div>
+     </dl>
+     <p className="muted">Dit gemiddelde telt je geplande pauzetijd op de resterende werkdagen mee.</p>
+     {st.open&&<p className="muted">Pauzetijd die je vandaag overhoudt, telt mee na je shift.</p>}
+     {debt>0&&<section className="insights-extra">
+      <h3>Bijsturen</h3>
+      {remaining?<>
+       <label htmlFor="horizon">Over hoeveel werkdagen?</label>
+       <select id="horizon" value={n} onChange={event=>setHorizon(+event.target.value)}>{Array.from({length:remaining},(_,i)=>i+1).map(v=><option key={v} value={v}>{v} {v===1?'werkdag':'werkdagen'}</option>)}</select>
+       <dl className="insights-facts"><div><dt>Pauzetijd per werkdag</dt><dd className={target<0?'warn':undefined}>{target<0?'Niet haalbaar':fmt(target)}</dd></div></dl>
+       <p className="muted">{target<0?'Kies meer werkdagen.':fmt(debt/n)+' minder per werkdag.'}</p>
+      </>:<p className="muted">Plan eerst je volgende werkdagen in Shiften.</p>}
+      <p className="muted">Hou je aan de pauzeregels, ook als je nog tijd over hebt.</p>
+     </section>}
+     <section className="insights-extra">
+      <h3>Pauzeritme</h3>
+      <p className="muted">{trend.days} {trend.days===1?'dag':'dagen'} met pauzes. {trend.learned?'Je voorstellen houden rekening met je pauzes en lunch.':'Met meer pauzes krijg je voorstellen die beter bij je passen.'}</p>
+      <dl className="insights-facts">
+       <div><dt>Gem. per pauze · laatste 5 dagen</dt><dd>{trend.recentMean===null?'—':fmt(trend.recentMean)}</dd></div>
+       <div><dt>Gem. per pauze · 15 dagen daarvoor</dt><dd>{trend.olderMean===null?'—':fmt(trend.olderMean)}</dd></div>
+       <div><dt>Thuis gemiddeld</dt><dd>{group(1)}</dd></div>
+       <div><dt>Kantoor gemiddeld</dt><dd>{group(2)}</dd></div>
+      </dl>
+     </section>
+    </div>
+   </details>
+  </div>
+ </>
 }
 function Sheet({children,onClose,title,onBack,blurBackground=false,popupClassName=''}:{children:ReactNode;onClose:()=>void;title:string;onBack?:()=>void;blurBackground?:boolean;popupClassName?:string}){
  const [open,setOpen]=useState(!blurBackground);
