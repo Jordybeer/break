@@ -48,6 +48,21 @@ function validClock(v:unknown):v is string{return typeof v==='string'&&/^([01]\d
 
 export const clock=(t:number)=>new Date(t).toLocaleTimeString('nl-BE',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
 export const localTime=(t:number)=>{const d=new Date(t);return [d.getHours(),d.getMinutes(),d.getSeconds()].map(x=>String(x).padStart(2,'0')).join(':')};
+/** Keep exact timestamps for each unchanged field, including milliseconds and midnight crossings. */
+export function pauseEntryTimes(day:string,startValue:string,endValue:string,old?:Log){
+ if(!validDateKey(day))return null;
+ const previous=old?.day===day?old:undefined;
+ function parse(value:string,original?:number){
+  const input=value.trim();
+  if(!/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(input))return null;
+  const time=input.length===5?input+':00':input;
+  if(original!==undefined&&localTime(original)===time)return original;
+  const timestamp=new Date(day+'T'+time).getTime();
+  return localTime(timestamp)===time?timestamp:null;
+ }
+ const start=parse(startValue,previous?.start),end=parse(endValue,previous?.end);
+ return start===null||end===null?null:{start,end};
+}
 export const presets:Record<Shift,string>={day:'Normale · 08:30–17:00',early:'Vroege · 08:00–16:30',late:'Late · 13:30–22:00',zotte:'Zotte · wo vrij, za werk'};
 export const elapsed=(s:State,now:number)=>s.active?Math.max(0,(now-s.active.start)/1000):0;
 export const sum=(s:State,k:string,now:number,include=true)=>s.logs.filter(x=>x.day===k).reduce((a,x)=>a+Math.max(0,(x.end-x.start)/1000),0)+(include&&s.active?.day===k?elapsed(s,now):0);

@@ -1,7 +1,7 @@
 import {useState,useEffect,useRef,useCallback,useMemo,lazy,Suspense, type FormEvent, type ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
 import {motion,AnimatePresence,MotionConfig} from 'motion/react';
-import {KEY,LIMIT,SESSION,initial,parseState,fmt,signed,datekey,dateOf,clock,localTime,presets,sum,monthDays,weeksFor,stats,toggle,cycle,bulk,shiftWeek,compensate,dueAlerts,validLog,budgetSummary,timerStatus,workdayStatus,workMinutes,plannedWorkday,absenceLabel,setAbsence,leavePeriodDays,weekPreset,shiftTimes,isPaidFree,isZotteSunday,weekWorkKeys,effectiveAbsence,isDormantSaturday,effectiveShiftTimes,effectiveDayLimit,hasEndOverride,setShiftEnd,notificationPrefs,ALERT_LEADS,SHIFT_LEADS,alertTitle,dueShiftReminder,currentPauseAlert,lunchTimes,setLunch,zotteFreeDay,setZotteFreeDay,setOfficeDays,freeDayChangeDate,wholeWeek,weekAction,applyWeekAction,restoreClearedDays,type ClearedDays,type NotificationPrefs,type Absence,type State,type Log,type Shift} from './model';
+import {KEY,LIMIT,SESSION,initial,parseState,fmt,signed,datekey,dateOf,clock,localTime,pauseEntryTimes,presets,sum,monthDays,weeksFor,stats,toggle,cycle,bulk,shiftWeek,compensate,dueAlerts,validLog,budgetSummary,timerStatus,workdayStatus,workMinutes,plannedWorkday,absenceLabel,setAbsence,leavePeriodDays,weekPreset,shiftTimes,isPaidFree,isZotteSunday,weekWorkKeys,effectiveAbsence,isDormantSaturday,effectiveShiftTimes,effectiveDayLimit,hasEndOverride,setShiftEnd,notificationPrefs,ALERT_LEADS,SHIFT_LEADS,alertTitle,dueShiftReminder,currentPauseAlert,lunchTimes,setLunch,zotteFreeDay,setZotteFreeDay,setOfficeDays,freeDayChangeDate,wholeWeek,weekAction,applyWeekAction,restoreClearedDays,type ClearedDays,type NotificationPrefs,type Absence,type State,type Log,type Shift} from './model';
 import {BACKUP_KEY,persistChange,showAlert,prepareOffline,mergeBackup} from './reliability';
 import {Drawer} from '@base-ui/react/drawer';
 import NumberFlow from '@number-flow/react';
@@ -394,9 +394,46 @@ function Sheet({children,onClose,title,onBack,blurBackground=false,popupClassNam
  },[blurBackground]);
  const contentRef=useRef<HTMLDivElement>(null);const headingRef=useRef<HTMLDivElement>(null);const prevTitle=useRef(title);useEffect(()=>{if(prevTitle.current!==title){prevTitle.current=title;contentRef.current?.scrollTo({top:0});headingRef.current?.focus()}},[title]);return <Drawer.Root open={open} swipeDirection="down" onOpenChange={v=>setOpen(v)} onOpenChangeComplete={v=>{if(!v)onClose()}}><Drawer.Portal><Drawer.Backdrop className={blurBackground?"sheet-backdrop settings-backdrop":"sheet-backdrop"}/><Drawer.Viewport className="sheet-viewport"><Drawer.Popup className={'sheet-popup '+popupClassName}><div className="sheet-grip" aria-hidden="true"/><Drawer.Content className="sheet-content" ref={contentRef}><div className="row sheet-heading"><div className="sheet-title-group" ref={headingRef} tabIndex={-1}>{onBack&&<button type="button" className="smallbtn settings-back" aria-label="Terug naar instellingen" onClick={onBack}><Icon name="left"/></button>}<Drawer.Title>{title}</Drawer.Title></div><Drawer.Close className="smallbtn">Sluiten</Drawer.Close></div>{children}</Drawer.Content></Drawer.Popup></Drawer.Viewport></Drawer.Portal></Drawer.Root>}
 function Edit({old,mutate,onClose}:{old?:Log;mutate:Mutate;onClose:()=>void}){
- const now=Date.now(),[day,setDay]=useState(old?.day||datekey(new Date(now))),[start,setStart]=useState(localTime(old?.start??Math.max(new Date(day+'T00:00:00').getTime(),now-300000))),[end,setEnd]=useState(localTime(old?.end??now)),[error,setError]=useState(''),[confirmDelete,setConfirmDelete]=useState(false);
- function submit(e:FormEvent){e.preventDefault();const x:Log={id:old?.id??crypto.randomUUID(),day,start:new Date(day+'T'+start).getTime(),end:new Date(day+'T'+end).getTime()};let invalid=false;const ok=mutate(s=>{if(!validLog(s,x,Date.now())){invalid=true;return s}return {...s,logs:[...s.logs.filter(y=>y.id!==x.id),x]}});if(invalid)setError('Controleer de tijden. Pauzes mogen niet overlappen, in de toekomst liggen of eindigen vóór ze beginnen.');else if(ok){toast.success(old?'Pauze aangepast':'Pauze toegevoegd');onClose()}else setError('Opslaan mislukt. Je gegevens zijn niet overschreven.')}
- return <Sheet onClose={onClose} title={old?'Pauze wijzigen':'Pauze toevoegen'}><form onSubmit={submit}><label htmlFor="date">Datum</label><input id="date" type="date" value={day} onChange={e=>setDay(e.target.value)} required/><label htmlFor="start">Begin</label><input id="start" type="time" step="1" value={start} onChange={e=>setStart(e.target.value)} required/><label htmlFor="end">Einde</label><input id="end" type="time" step="1" value={end} onChange={e=>setEnd(e.target.value)} required/>{error&&<p className="warn" role="alert">{error}</p>}<button className="primary" type="submit">Opslaan</button>{old&&<button type="button" className="smallbtn danger" onClick={()=>{if(!confirmDelete){setConfirmDelete(true);return;}if(mutate(s=>({...s,logs:s.logs.filter(x=>x.id!==old.id)}))){toast.success('Pauze verwijderd');onClose()}}}>{confirmDelete?'Verwijder pauze':'Pauze verwijderen'}</button>}</form></Sheet>
+ const now=Date.now(),[day,setDay]=useState(old?.day||datekey(new Date(now)));
+ const [start,setStart]=useState(localTime(old?.start??Math.max(new Date(day+'T00:00:00').getTime(),now-300000)));
+ const [end,setEnd]=useState(localTime(old?.end??now));
+ const [error,setError]=useState(''),[confirmDelete,setConfirmDelete]=useState(false);
+ function submit(e:FormEvent){
+  e.preventDefault();
+  const times=pauseEntryTimes(day,start,end,old);
+  if(!times){setError('Vul Begin en Einde in als uu:mm of uu:mm:ss.');return}
+  const entry:Log={id:old?.id??crypto.randomUUID(),day,...times};
+  let invalid=false;
+  const ok=mutate(s=>{
+   if(old?.day===day&&old.start===entry.start&&old.end===entry.end)return s;
+   if(!validLog(s,entry,Date.now())){invalid=true;return s}
+   return {...s,logs:[...s.logs.filter(log=>log.id!==entry.id),entry]};
+  });
+  if(invalid)setError('Het einde moet na het begin liggen. Pauzes mogen niet overlappen of in de toekomst liggen.');
+  else if(ok){toast.success(old?'Pauze aangepast':'Pauze toegevoegd');onClose()}
+  else setError('Opslaan mislukt. Je gegevens zijn niet overschreven.');
+ }
+ function remove(){
+  if(!confirmDelete){setConfirmDelete(true);return}
+  if(mutate(s=>({...s,logs:s.logs.filter(log=>log.id!==old?.id)}))){
+   toast.success('Pauze verwijderd');
+   onClose();
+  }
+ }
+ const timeInput={type:'text',placeholder:'uu:mm:ss',autoComplete:'off',autoCapitalize:'none',spellCheck:false,'aria-describedby':error?'pause-edit-error':undefined};
+ return <Sheet onClose={onClose} title={old?'Pauze wijzigen':'Pauze toevoegen'}>
+  <form onSubmit={submit}>
+   <label htmlFor="date">Datum</label>
+   <input id="date" type="date" value={day} onChange={e=>{setDay(e.target.value);setError('')}} required/>
+   <label htmlFor="start">Begin</label>
+   <input id="start" {...timeInput} value={start} onChange={e=>{setStart(e.target.value);setError('')}} required/>
+   <label htmlFor="end">Einde</label>
+   <input id="end" {...timeInput} value={end} onChange={e=>{setEnd(e.target.value);setError('')}} required/>
+   {error&&<p className="warn" id="pause-edit-error" role="alert">{error}</p>}
+   <button className="primary" type="submit">Opslaan</button>
+   {old&&<button type="button" className="smallbtn danger" onClick={remove}>{confirmDelete?'Verwijder pauze':'Pauze verwijderen'}</button>}
+  </form>
+ </Sheet>
 }
 function DayEnd({s,day,mutate,onClose,onCalendar}:{s:State;day:string;mutate:Mutate;onClose:()=>void;onCalendar:()=>void}){
  const base=plannedWorkday(s,day)?shiftTimes(s.days[day].shift,day,zotteFreeDay(s,day)):null,current=effectiveShiftTimes(s,day);
