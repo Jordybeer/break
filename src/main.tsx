@@ -1,6 +1,6 @@
 import {useState,useEffect,useRef,useCallback,useMemo,lazy,Suspense, type FormEvent, type ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
-import {motion,AnimatePresence,MotionConfig} from 'motion/react';
+import {motion,AnimatePresence,MotionConfig,useReducedMotion} from 'motion/react';
 import {KEY,LIMIT,SESSION,initial,parseState,fmt,signed,datekey,dateOf,clock,localTime,pauseEntryTimes,presets,sum,monthDays,weeksFor,stats,toggle,cycle,bulk,shiftWeek,compensate,dueAlerts,validLog,budgetSummary,timerStatus,workdayStatus,workMinutes,plannedWorkday,absenceLabel,setAbsence,leavePeriodDays,weekPreset,shiftTimes,isPaidFree,isZotteSunday,weekWorkKeys,effectiveAbsence,isDormantSaturday,effectiveShiftTimes,effectiveDayLimit,timeAt,hasEndOverride,setShiftEnd,notificationPrefs,ALERT_LEADS,SHIFT_LEADS,alertTitle,dueShiftReminder,currentPauseAlert,lunchTimes,setLunch,zotteFreeDay,setZotteFreeDay,setOfficeDays,freeDayChangeDate,wholeWeek,weekAction,applyWeekAction,restoreClearedDays,type ClearedDays,type NotificationPrefs,type Absence,type State,type Log,type Shift} from './model';
 import {BACKUP_KEY,persistChange,showAlert,prepareOffline,mergeBackup} from './reliability';
 import {Drawer} from '@base-ui/react/drawer';
@@ -308,59 +308,93 @@ function Shifts({s,now,month,onMove,mutate,onDayEdit}:{s:State;now:number;month:
  {mode?<p className="muted calendar-footnote">Je selectie blijft staan als je van maand wisselt.</p>:<details className="calendar-help"><summary>Hoe werkt de kalender?</summary><p className="muted">Onder Vrije dagen plan je verlof en feestdagen. Tik op een gemarkeerde dag om die te verwijderen. Boven elke week kies je je shift. Daar kun je de week invullen of leegmaken. Via Uren kies je Eindtijd aanpassen. De gekozen weekdag is betaald vrij; verlof op die dag blijft bewaard maar telt niet mee. Weekacties lopen door over de maandgrens. Zondag verschijnt alleen bij bestaande zondagplanning of afwezigheid. Bij dagen uit een andere maand zie je de maand op de tegel. Na wissen kun je je werkplekken weer invullen. Een zaterdag uit de zotte shift is bij een gewone shift niet ingepland; tik op het herstelicoon om hem weer in te plannen. Een gemarkeerde dag met een pauzeregistratie telt nog als gewerkte dag.</p></details>}
  </section>
 }
-function Insights({s,now,month,onMove,onEdit}:{s:State;now:number;month:Date;onMove:(n:number)=>void;onEdit:(x:Log)=>void}){
- const st=budgetSummary(s,month,now),[horizon,setHorizon]=useState(4),remaining=st.future.length,n=Math.max(1,Math.min(horizon,remaining||1)),debt=Math.max(0,-st.balance),project=st.project;
+const shortDate=new Intl.DateTimeFormat('nl-BE',{day:'numeric',month:'short'});
+function weekLabel(first:string,last:string,today:string){
+ const from=dateOf(first),to=dateOf(last);
+ if(from.getFullYear()!==to.getFullYear()){
+  const dateWithYear=new Intl.DateTimeFormat('nl-BE',{day:'numeric',month:'short',year:'numeric'});
+  return dateWithYear.format(from)+' – '+dateWithYear.format(to);
+ }
+ const range=from.getMonth()===to.getMonth()
+  ?from.getDate()+'–'+shortDate.format(to)
+  :shortDate.format(from)+' – '+shortDate.format(to);
+ return first.slice(0,4)===today.slice(0,4)?range:range+' '+to.getFullYear();
+}
+type InsightsPanel='history'|'more';
+function InsightsDisclosure({id,title,open,onToggle,children}:{
+ id:InsightsPanel;title:string;open:boolean;onToggle:()=>void;children:ReactNode;
+}){
+ const panelId='insights-'+id;
+ const reduced=useReducedMotion();
+ return <div className="insights-details">
+  <h3><button type="button" className="insights-details-toggle" id={panelId+'-toggle'}
+   aria-expanded={open} aria-controls={panelId} onClick={onToggle}>
+   {title}<Icon name="right"/>
+  </button></h3>
+  <motion.div id={panelId} role="region" aria-labelledby={panelId+'-toggle'} aria-hidden={!open}
+   inert={!open} className="insights-details-fold" initial={false} animate={{height:open?'auto':0}}
+   transition={{duration:reduced?0:.18,ease:[.2,.7,.25,1]}}>
+   <div className="insights-details-body">{children}</div>
+  </motion.div>
+ </div>;
+}
+function Insights({s,now,onEdit}:{s:State;now:number;onEdit:(x:Log)=>void}){
+ const currentDate=new Date(now),today=datekey(currentDate);
+ const [month,setMonth]=useState(()=>new Date(currentDate.getFullYear(),currentDate.getMonth(),1));
+ const [week,setWeek]=useState(()=>({start:wholeWeek(today)[0],direction:0}));
+ const [weekday,setWeekday]=useState(()=>(dateOf(today).getDay()+6)%7);
+ const [panel,setPanel]=useState<InsightsPanel|null>(null);
+ const [horizon,setHorizon]=useState(4);
+ const st=budgetSummary(s,month,now),remaining=st.future.length,n=Math.max(1,Math.min(horizon,remaining||1)),debt=Math.max(0,-st.balance),project=st.project;
  const dayLimits=new Map([...st.past,...st.future].map(day=>[day,effectiveDayLimit(s,day)]));
  const averageLimit=(days:string[])=>days.length?days.reduce((total,day)=>total+(dayLimits.get(day)??LIMIT),0)/days.length:LIMIT;
  const target=compensate(st.balance,n,averageLimit(st.future.slice(0,n)));
- const monthLimits=[...new Set(dayLimits.values())];
- const monthReference=monthLimits.length>1?null:monthLimits[0]??LIMIT;
- const [selected,setSelected]=useState<string|null>(null);
- const trendDay=datekey(new Date(now)),trend=useMemo(()=>pauseTrend(s,trendDay,false),[s,trendDay]);
- const chartValues=new Map(st.past.map(day=>[day,sum(s,day,now)]));
- const chartData=st.days.map(day=>({day,seconds:chartValues.get(day)??0}));
- const latestPause=chartData.filter(entry=>entry.seconds>0).at(-1)?.day;
- const selectedDay=selected&&st.days.includes(selected)?selected:latestPause??st.past.at(-1)??null;
- const selectedSeconds=selectedDay?chartValues.get(selectedDay):undefined;
- const chartLimit=(selectedDay?dayLimits.get(selectedDay):undefined)??monthReference;
- const selectedMinutes=selectedSeconds===undefined?0:Math.floor(selectedSeconds/60);
- const leftoverSeconds=selectedSeconds===undefined?0:Math.floor(selectedSeconds%60);
+ const trend=useMemo(()=>pauseTrend(s,today,false),[s,today]);
+ const chartData=wholeWeek(week.start).map(day=>({day,seconds:sum(s,day,now,false)}));
+ const {day:selectedDay,seconds:selectedSeconds}=chartData[weekday];
+ const chartLimit=effectiveDayLimit(s,selectedDay);
+ const worked=selectedDay<=today&&(selectedSeconds>0||plannedWorkday(s,selectedDay)||s.active?.day===selectedDay);
+ const selectedMinutes=Math.floor(selectedSeconds/60),leftoverSeconds=Math.floor(selectedSeconds%60);
  const selectedDuration=leftoverSeconds?`${selectedMinutes} min ${leftoverSeconds} sec`:`${selectedMinutes} min`;
  const group=(t:number)=>{const ds=st.past.filter(k=>s.days[k]?.s===t);return ds.length?fmt(ds.reduce((a,k)=>a+sum(s,k,now),0)/ds.length):'—'};
  const historyDays=st.days.filter(day=>s.logs.some(log=>log.day===day)).reverse();
  const dayLabel=(day:string)=>dateOf(day).toLocaleDateString('nl-BE',{weekday:'short',day:'numeric',month:'short'});
+ const onMoveWeek=(direction:number)=>setWeek(current=>{
+  const next=dateOf(current.start);next.setDate(next.getDate()+7*direction);
+  return {start:datekey(next),direction};
+ });
+ const onMoveMonth=(direction:number)=>setMonth(current=>new Date(current.getFullYear(),current.getMonth()+direction,1));
+ const onToggle=(next:InsightsPanel)=>setPanel(value=>value===next?null:next);
  return <>
-  <MonthBar month={month} onMove={onMove}/>
-  <section className="surface insights-chart" aria-label="Pauzes per dag">
-   <div className="insights-day">
-    <label className="sr-only" htmlFor="insights-day">Dag in het pauzeoverzicht</label>
-    <select id="insights-day" value={selectedDay??''} onChange={event=>setSelected(event.target.value)}>
-     <option value="" disabled>Kies een dag</option>
-     {st.days.map(day=><option key={day} value={day}>{dayLabel(day)}</option>)}
-    </select>
-    <p role="status">{selectedDay?(selectedSeconds===undefined?'Nog niet gewerkt':selectedDuration+' gepauzeerd'):'Nog geen pauzes'}</p>
+  <section className="surface insights-chart" aria-label="Pauzes per week">
+   <div className="insights-week">
+    <button type="button" className="iconbtn" aria-label="Vorige week" onClick={()=>onMoveWeek(-1)}><Icon name="left"/></button>
+    <h2 aria-live="polite">{weekLabel(week.start,chartData[6].day,today)}</h2>
+    <button type="button" className="iconbtn" aria-label="Volgende week" onClick={()=>onMoveWeek(1)}><Icon name="right"/></button>
    </div>
-   <Suspense fallback={<div className="pause-chart" aria-hidden="true"/>}>
-    <PauseChart data={chartData} selected={selectedDay} onSelect={setSelected} limit={chartLimit}/>
+   <Suspense fallback={<div className="pause-chart-viewport" aria-hidden="true"/>}>
+    <PauseChart data={chartData} selected={weekday} onSelect={setWeekday} limit={chartLimit}
+     direction={week.direction} onMoveWeek={onMoveWeek}/>
    </Suspense>
+   <div className="insights-day" role="status">
+    <span>{dayLabel(selectedDay)}<strong>{worked?selectedDuration+' gepauzeerd':'Nog niet gewerkt'}</strong></span>
+    <span className="insights-day-limit">Daglimiet {chartLimit/60} min</span>
+   </div>
   </section>
-  <dl className="insights-metrics" aria-label="Cijfers voor deze maand">
-   <div><dt>Maandgemiddelde</dt><dd className={st.avg>averageLimit(st.past)?'warn':undefined}>{st.past.length?fmt(st.avg):'—'}</dd></div>
-   <div><dt>{st.balance<0?'Te veel pauze':'Pauzetijd over'}</dt><dd className={st.balance<0?'warn':undefined}>{(st.balance<0?'+':'')+fmt(Math.abs(st.balance))}</dd></div>
-  </dl>
-  <div className="insights-disclosures">
-   <details className="insights-details">
-    <summary>Pauzehistoriek <Icon name="right"/></summary>
-    <div className="insights-details-body">
+  <section className="insights-month" aria-label="Maandcijfers">
+   <MonthBar month={month} onMove={onMoveMonth}/>
+   <dl className="insights-metrics">
+    <div><dt>Maandgemiddelde</dt><dd className={st.avg>averageLimit(st.past)?'warn':undefined}>{st.past.length?fmt(st.avg):'—'}</dd></div>
+    <div><dt>{st.balance<0?'Te veel pauze':'Pauzetijd over'}</dt><dd className={st.balance<0?'warn':undefined}>{(st.balance<0?'+':'')+fmt(Math.abs(st.balance))}</dd></div>
+   </dl>
+   <div className="insights-disclosures">
+    <InsightsDisclosure id="history" title="Historiek" open={panel==='history'} onToggle={()=>onToggle('history')}>
      {historyDays.length?historyDays.map(day=><div key={day} className="insights-history-day">
       <h3>{dayLabel(day)} <span className="muted">· {fmt(sum(s,day,now))}</span></h3>
       <History logs={s.logs.filter(log=>log.day===day)} onEdit={onEdit}/>
      </div>):<p className="muted">Nog geen pauzes.</p>}
-    </div>
-   </details>
-   <details className="insights-details">
-    <summary>Meer cijfers <Icon name="right"/></summary>
-    <div className="insights-details-body">
+    </InsightsDisclosure>
+    <InsightsDisclosure id="more" title="Meer cijfers" open={panel==='more'} onToggle={()=>onToggle('more')}>
      <dl className="insights-facts">
       <div><dt>Werkdagen meegeteld</dt><dd>{st.past.length}</dd></div>
       <div><dt>Werkdagen over</dt><dd>{remaining}</dd></div>
@@ -388,9 +422,9 @@ function Insights({s,now,month,onMove,onEdit}:{s:State;now:number;month:Date;onM
        <div><dt>Kantoor gemiddeld</dt><dd>{group(2)}</dd></div>
       </dl>
      </section>
-    </div>
-   </details>
-  </div>
+    </InsightsDisclosure>
+   </div>
+  </section>
  </>
 }
 function Sheet({children,onClose,title,onBack,backLabel='Terug naar instellingen',blurBackground=false,popupClassName=''}:{children:ReactNode;onClose:()=>void;title:string;onBack?:()=>void;backLabel?:string;blurBackground?:boolean;popupClassName?:string}){
@@ -629,6 +663,6 @@ function App(){
   return ()=>document.removeEventListener('visibilitychange',runShortcut);
  },[modal,go,togglePause]);
 
- return <MotionConfig reducedMotion="user"><main className={(showDock?"has-timer-dock ":"")+(tab==="today"?"today-page":"secondary-page "+tab+"-page")}>{tab==='today'&&<header><div><h1>break<span className="good">.</span></h1><p className="muted">{new Date(now).toLocaleDateString('nl-BE',{weekday:'long',day:'numeric',month:'long'})}</p></div></header>}{!online&&<p className="notice" role="status">Offline · je pauzes worden bewaard</p>}{update&&<div className="notice row"><span>Update beschikbaar</span><button className="smallbtn" onClick={()=>{const waiting=update.waiting;if(!waiting){location.reload();return;}navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload(),{once:true});waiting.postMessage('ACTIVATE_UPDATE')}}>Bijwerken</button></div>}{error&&<div className="banner" role="alert">{error} <button className="smallbtn" onClick={()=>exportData(s)}>Back-up maken</button></div>}<AnimatePresence mode="wait" initial={false}><motion.div key={tab} className={tab==='today'?'today-view':undefined} initial={{opacity:0,y:3}} animate={{opacity:1,y:0}} exit={{opacity:0,y:-3}} transition={{duration:.13,ease:'easeOut'}}>{tab==='today'?<Today s={s} now={now} mutate={mutate} onPause={requestPause} onHistory={()=>setModal({kind:'history'})} onLunch={()=>setModal({kind:'lunch',day:datekey(new Date(now))})} onEdit={edit} onPlan={()=>{const day=datekey(new Date(now));if(plannedWorkday(s,day))setModal({kind:'day-end',day});else{setMonth(currentMonth());go('shifts')}}} alert={alert}/>:tab==='shifts'?<Shifts s={s} now={now} month={month} onMove={onMove} mutate={mutate} onDayEdit={day=>setModal({kind:'day-end',day})}/>:<Insights s={s} now={now} month={month} onMove={onMove} onEdit={edit}/>}</motion.div></AnimatePresence>{online&&offline.includes("mislukt")&&<p className="muted offline-status" role="status">{offline}</p>}</main><div className="bottom-chrome" ref={chromeRef}>{showDock&&<div className="timer-dock"><motion.button type="button" whileTap={{scale:.98}} className="primary dock-action running" onClick={requestPause}><span className="dock-label"><Icon name="stop"/>Stop pauze</span><span className={"dock-time "+(status.over||status.urgent?"dock-urgent":"")} aria-label={fmt(status.e)+" verstreken"}>{fmt(status.e)}</span></motion.button></div>}<nav className="nav" aria-label="Navigatie">{(['today','shifts','insights'] as Tab[]).map((t,i)=><button key={t} className={tab===t&&modal?.kind!=='settings'?'active':''} aria-current={tab===t&&modal?.kind!=='settings'?'page':undefined} onClick={()=>go(t)}>{tab===t&&modal?.kind!=='settings'&&<motion.span className="nav-selection" layoutId="nav-selection" transition={{type:"spring",stiffness:420,damping:38}}/>}<Icon name={t}/><span className="tab-label">{['Vandaag','Shiften','Inzichten'][i]}</span></button>)}<button type="button" className={modal?.kind==='settings'?'active':''} aria-label="Instellingen" aria-haspopup="dialog" aria-expanded={modal?.kind==='settings'} onClick={()=>setModal({kind:'settings'})}>{modal?.kind==='settings'&&<motion.span className="nav-selection" layoutId="nav-selection" transition={{type:"spring",stiffness:420,damping:38}}/>}<Icon name="settings"/><span className="tab-label">Instellingen</span></button></nav></div><Toaster position="top-center" theme="system" visibleToasts={1} duration={2800} toastOptions={{className:"break-toast"}}/>{modal?.kind==='welcome'?<Welcome mutate={mutate} onClose={()=>{mutate(x=>({...x,setupSeen:true}));close()}} onStart={()=>{close();go('shifts')}}/>:modal?.kind==='settings'?<Settings s={s} onClose={close} mutate={mutate} offline={offline} keepAwake={keepAwake} setKeepAwake={setKeepAwake} awake={awake}/>:modal?.kind==='lunch'?<LunchEdit key={modal.day} s={s} day={modal.day} mutate={mutate} onClose={close}/>:modal?.kind==='day-end'?<DayEnd key={modal.day} s={s} day={modal.day} mutate={mutate} onClose={close} onCalendar={()=>{setMonth(dateOf(modal.day));close();go('shifts')}}/>:modal?.kind==='outside'?<Sheet onClose={close} title="Nu pauzeren?"><p className="muted">{modal.reason} Wil je toch pauzeren?</p><button className="primary outside-confirm" onClick={()=>{close();togglePause(false,true)}}>Toch starten</button></Sheet>:modal?.kind==='history'?<Sheet onClose={close} title="Vandaag · historiek"><History logs={s.logs.filter(x=>x.day===datekey(new Date(now)))} onEdit={edit}/><button className="primary history-add" onClick={()=>edit()}>+ Pauze toevoegen</button></Sheet>:modal?.kind==='edit'?<Edit old={modal.old} mutate={mutate} onClose={close}/>:null}</MotionConfig>
+ return <MotionConfig reducedMotion="user"><main className={(showDock?"has-timer-dock ":"")+(tab==="today"?"today-page":"secondary-page "+tab+"-page")}>{tab==='today'&&<header><div><h1>break<span className="good">.</span></h1><p className="muted">{new Date(now).toLocaleDateString('nl-BE',{weekday:'long',day:'numeric',month:'long'})}</p></div></header>}{!online&&<p className="notice" role="status">Offline · je pauzes worden bewaard</p>}{update&&<div className="notice row"><span>Update beschikbaar</span><button className="smallbtn" onClick={()=>{const waiting=update.waiting;if(!waiting){location.reload();return;}navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload(),{once:true});waiting.postMessage('ACTIVATE_UPDATE')}}>Bijwerken</button></div>}{error&&<div className="banner" role="alert">{error} <button className="smallbtn" onClick={()=>exportData(s)}>Back-up maken</button></div>}<AnimatePresence mode="wait" initial={false}><motion.div key={tab} className={tab==='today'?'today-view':undefined} initial={{opacity:0,y:3}} animate={{opacity:1,y:0}} exit={{opacity:0,y:-3}} transition={{duration:.13,ease:'easeOut'}}>{tab==='today'?<Today s={s} now={now} mutate={mutate} onPause={requestPause} onHistory={()=>setModal({kind:'history'})} onLunch={()=>setModal({kind:'lunch',day:datekey(new Date(now))})} onEdit={edit} onPlan={()=>{const day=datekey(new Date(now));if(plannedWorkday(s,day))setModal({kind:'day-end',day});else{setMonth(currentMonth());go('shifts')}}} alert={alert}/>:tab==='shifts'?<Shifts s={s} now={now} month={month} onMove={onMove} mutate={mutate} onDayEdit={day=>setModal({kind:'day-end',day})}/>:<Insights s={s} now={now} onEdit={edit}/>}</motion.div></AnimatePresence>{online&&offline.includes("mislukt")&&<p className="muted offline-status" role="status">{offline}</p>}</main><div className="bottom-chrome" ref={chromeRef}>{showDock&&<div className="timer-dock"><motion.button type="button" whileTap={{scale:.98}} className="primary dock-action running" onClick={requestPause}><span className="dock-label"><Icon name="stop"/>Stop pauze</span><span className={"dock-time "+(status.over||status.urgent?"dock-urgent":"")} aria-label={fmt(status.e)+" verstreken"}>{fmt(status.e)}</span></motion.button></div>}<nav className="nav" aria-label="Navigatie">{(['today','shifts','insights'] as Tab[]).map((t,i)=><button key={t} className={tab===t&&modal?.kind!=='settings'?'active':''} aria-current={tab===t&&modal?.kind!=='settings'?'page':undefined} onClick={()=>go(t)}>{tab===t&&modal?.kind!=='settings'&&<motion.span className="nav-selection" layoutId="nav-selection" transition={{type:"spring",stiffness:420,damping:38}}/>}<Icon name={t}/><span className="tab-label">{['Vandaag','Shiften','Inzichten'][i]}</span></button>)}<button type="button" className={modal?.kind==='settings'?'active':''} aria-label="Instellingen" aria-haspopup="dialog" aria-expanded={modal?.kind==='settings'} onClick={()=>setModal({kind:'settings'})}>{modal?.kind==='settings'&&<motion.span className="nav-selection" layoutId="nav-selection" transition={{type:"spring",stiffness:420,damping:38}}/>}<Icon name="settings"/><span className="tab-label">Instellingen</span></button></nav></div><Toaster position="top-center" theme="system" visibleToasts={1} duration={2800} toastOptions={{className:"break-toast"}}/>{modal?.kind==='welcome'?<Welcome mutate={mutate} onClose={()=>{mutate(x=>({...x,setupSeen:true}));close()}} onStart={()=>{close();go('shifts')}}/>:modal?.kind==='settings'?<Settings s={s} onClose={close} mutate={mutate} offline={offline} keepAwake={keepAwake} setKeepAwake={setKeepAwake} awake={awake}/>:modal?.kind==='lunch'?<LunchEdit key={modal.day} s={s} day={modal.day} mutate={mutate} onClose={close}/>:modal?.kind==='day-end'?<DayEnd key={modal.day} s={s} day={modal.day} mutate={mutate} onClose={close} onCalendar={()=>{setMonth(dateOf(modal.day));close();go('shifts')}}/>:modal?.kind==='outside'?<Sheet onClose={close} title="Nu pauzeren?"><p className="muted">{modal.reason} Wil je toch pauzeren?</p><button className="primary outside-confirm" onClick={()=>{close();togglePause(false,true)}}>Toch starten</button></Sheet>:modal?.kind==='history'?<Sheet onClose={close} title="Vandaag · historiek"><History logs={s.logs.filter(x=>x.day===datekey(new Date(now)))} onEdit={edit}/><button className="primary history-add" onClick={()=>edit()}>+ Pauze toevoegen</button></Sheet>:modal?.kind==='edit'?<Edit old={modal.old} mutate={mutate} onClose={close}/>:null}</MotionConfig>
 }
 createRoot(document.getElementById('root')!).render(<App/>);
