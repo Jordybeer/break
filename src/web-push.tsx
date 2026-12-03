@@ -4,7 +4,7 @@ import {
  PUSH_ALLOWLIST,PUSH_CACHE,PUSH_DEVICE_KEY,PushApiError,PushDevice,pushRequest,type PushPermits,
 } from './push-device';
 
-type Availability='checking'|'unavailable'|'unsupported'|'worker'|'ready';
+type Availability='checking'|'unavailable'|'unsupported'|'home-screen'|'worker'|'ready';
 type Options={manager:PushManager;key:ArrayBuffer};
 type Feedback='off'|'ready'|'pending'|'invalid';
 
@@ -28,6 +28,9 @@ async function workerSupportsPush(worker:ServiceWorker){
 
 export function useWebPush(state:State, now:number){
  const supported='serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window&&'caches' in window;
+ const standalone=('standalone' in navigator&&navigator.standalone===true)||window.matchMedia('(display-mode: standalone)').matches;
+ const needsHomeScreen=navigator.userAgent.includes('iPhone')&&!standalone;
+ const permissionDenied=supported&&Notification.permission==='denied';
  const device=useMemo(()=>{
   return new PushDevice({
    storage:{getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value)},
@@ -55,15 +58,16 @@ export function useWebPush(state:State, now:number){
  },[]);
 
  const refresh=useCallback(async(force=false,check=false)=>{
-  if(!supported)return;
+  if(!supported||needsHomeScreen)return;
   try{
    const result=await device.reconcile(actualState,{force,check,canSync:availability==='ready'});
    setFeedback(old=>result==='off'&&old==='invalid'?old:result);
   }catch{setFeedback('pending')}
   setRecord(device.snapshot());
- },[actualState,availability,device,supported]);
+ },[actualState,availability,device,needsHomeScreen,supported]);
 
  useEffect(()=>{
+  if(needsHomeScreen){setAvailability('home-screen');return}
   if(!supported){setAvailability('unsupported');return}
   let disposed=false,request=0;
   const set=(value:Availability,next:Options|null=null)=>{
@@ -84,6 +88,7 @@ export function useWebPush(state:State, now:number){
     const ready=active&&await workerSupportsPush(active);
     if(current!==request||disposed)return;
     if(!registration||!ready){set('worker');return}
+    if(!registration.pushManager){set('unsupported');return}
     set('ready',{manager:registration.pushManager,key:key.buffer});
    }catch{if(current===request)set('unavailable')}
   };
@@ -100,7 +105,7 @@ export function useWebPush(state:State, now:number){
    window.removeEventListener('pageshow',inspect);
    document.removeEventListener('visibilitychange',visible);
   };
- },[supported]);
+ },[needsHomeScreen,supported]);
 
  const tick=Math.floor(now/10_000);
  useEffect(()=>{void refresh()},[refresh,state,tick]);
@@ -124,7 +129,7 @@ export function useWebPush(state:State, now:number){
  },[availability,device,options,refresh]);
 
  async function enable(){
-  if(!options||busy)return;
+  if(!options||permissionDenied||busy)return;
   setBusy(true);setMessage('');
   try{
    // Start the browser permission/subscription prompt directly in the click handler.
@@ -133,9 +138,7 @@ export function useWebPush(state:State, now:number){
    setRecord(device.snapshot());
    await refresh(true,true);
   }catch{
-   setMessage(Notification.permission==='denied'
-    ?'Sta meldingen toe in de instellingen van je toestel.'
-    :'Meldingen aanzetten lukt nu niet. Probeer het opnieuw.');
+   if(Notification.permission!=='denied')setMessage('Meldingen aanzetten lukt nu niet. Probeer het opnieuw.');
   }finally{setBusy(false)}
  }
 
@@ -162,24 +165,34 @@ export function useWebPush(state:State, now:number){
 
  return {
   replacesLocal:record!==null,enabled:record?.status==='active',removing:record?.status==='remove',
-  availability,feedback,busy,message,enable,disable,test,
+  availability,feedback,permissionDenied,busy,message,enable,disable,test,
  };
 }
 
 export function WebPushSettings({push}:{push:ReturnType<typeof useWebPush>}){
- const ready=push.availability==='ready';
+ if(push.availability==='home-screen')return <div className="notification-delivery">
+  <strong>Pushmeldingen via je beginscherm</strong>
+  <p className="muted">Kies in Safari Deel → Zet op beginscherm. Zet ‘Open als webapp’ aan als je die optie ziet.</p>
+  <p className="muted">Open break. via het icoon en ga naar Instellingen → Meldingen.</p>
+ </div>;
+ const ready=push.availability==='ready'&&!push.permissionDenied;
+ const title=push.removing?'Meldingen worden uitgeschakeld'
+  :push.permissionDenied?'Meldingen zijn geweigerd'
+  :push.enabled?'Pushmeldingen staan aan'
+  :ready?'Pushmeldingen staan uit':'Pushmeldingen';
  const note=push.removing?'We ronden dit af zodra je weer verbinding hebt.'
+  :push.permissionDenied?'Sta meldingen voor break. toe in de meldingsinstellingen van je toestel of browser.'
   :push.enabled?'Meldingen kunnen ook komen als break. dicht is. Je toestel bepaalt wanneer je ze ziet.'
-  :push.availability==='unsupported'?'Op iPhone open je break. vanaf je beginscherm om pushmeldingen te gebruiken.'
+  :push.availability==='unsupported'?'Pushmeldingen zijn niet beschikbaar in deze app of browser.'
   :push.availability==='worker'?'Open break. opnieuw of werk de app bij.'
   :push.availability==='checking'?'Even kijken of meldingen beschikbaar zijn.'
   :!ready?'Pushmeldingen zijn hier nog niet beschikbaar.'
   :'Zet pushmeldingen aan op dit toestel. Alleen je toestelregistratie en geplande meldingen worden verstuurd.';
  return <div className="notification-delivery">
-  <strong>{push.removing?'Meldingen worden uitgeschakeld':push.enabled?'Pushmeldingen staan aan':'Pushmeldingen'}</strong>
+  <strong>{title}</strong>
   <p className="muted">{note}</p>
-  {push.enabled&&push.feedback==='pending'&&<p className="muted" role="status">Meldingen worden opnieuw ingepland zodra dat lukt.</p>}
-  {!push.enabled&&push.feedback==='invalid'&&<p className="muted" role="status">De toestelregistratie is verlopen. Zet meldingen opnieuw aan.</p>}
+  {push.enabled&&!push.permissionDenied&&push.feedback==='pending'&&<p className="muted" role="status">Meldingen worden opnieuw ingepland zodra dat lukt.</p>}
+  {!push.enabled&&!push.permissionDenied&&push.feedback==='invalid'&&<p className="muted" role="status">De toestelregistratie is verlopen. Zet meldingen opnieuw aan.</p>}
   {push.enabled&&<div className="row">
    <button type="button" className="smallbtn" onClick={push.test} disabled={push.busy||!ready}>Testmelding sturen</button>
    <button type="button" className="smallbtn" onClick={push.disable} disabled={push.busy}>Uitschakelen</button>
