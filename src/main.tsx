@@ -97,15 +97,19 @@ function Today({s,now,onEdit,onPlan,onHistory,onLunch,onPause,alert,mutate}:{s:S
  }else if(!a&&w.phase==='working'){
   hint=lunch?`Nog ${workMinutes(w.remaining??0,true)} werken`:'Vul je lunchtijd in';
  }
- const warmth=100*(a?status.progress:Math.max(0,1-status.progress*3));
- const ringColor=status.over?'var(--warn)':`color-mix(in ${a?'oklch':'srgb'}, var(--accent-text) ${100-warmth}%, var(${a?'--timer-amber':'--urgent'}) ${warmth}%)`;
+ const limitExceeded=a?status.left<0:r<0;
+ const nearTarget=targetLeft!==null&&targetLeft<=90;
+ // Keep the early arc blue and ease the whole arc towards amber over the final stretch.
+ const warming=Math.max(0,(status.progress-.6)/.4);
+ const warmth=100*(a?warming*warming*(3-2*warming):Math.max(0,1-status.progress*3));
+ const ringColor=limitExceeded?'var(--timer-over)':`color-mix(in oklab, var(--accent-text) ${100-warmth}%, var(--urgent) ${warmth}%)`;
  return <div className={'today-layout '+(done?'workday-finished ':'')+(!expanded?'today-focus':'')}>
  <section className="compact-hero" aria-label={a?'Pauze bezig':'Pauzetijd vandaag'}>
   <div className="ring">
    <svg viewBox="0 0 224 224" aria-hidden="true"><circle className="track" cx="112" cy="112" r="102"/><circle className="progress" style={{stroke:ringColor}} cx="112" cy="112" r="102" strokeDasharray="640.89" strokeDashoffset={640.89*(1-status.progress)}/></svg>
    <div className="inside"><span className="number"><TimeDigits key={a?'active':'budget'} seconds={a?e:r<0?Math.abs(r):Math.ceil(r)} plus={!a&&r<0} animate={!!a&&!document.hidden}/></span></div>
   </div>
-  <p className={'timer-caption '+(status.over?'warn':(status.urgent||targetReached)?'urgent-text':'muted')}>{caption}{a&&a.day!==k?' · gestart '+dateOf(a.day).toLocaleDateString('nl-BE',{day:'numeric',month:'short'}):''}</p>
+  <p className={'timer-caption '+(limitExceeded?'timer-over':(status.urgent||nearTarget)?'urgent-text':'muted')}>{caption}{a&&a.day!==k?' · gestart '+dateOf(a.day).toLocaleDateString('nl-BE',{day:'numeric',month:'short'}):''}</p>
   <span className="sr-only" role="status">{a?alert:''}</span>
   <span className="sr-only" role="status">{targetReached?'Pauzedoel voorbij':''}</span>
  </section>
