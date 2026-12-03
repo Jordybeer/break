@@ -1,7 +1,7 @@
 import {useState,useEffect,useRef,useCallback,useMemo,lazy,Suspense, type FormEvent, type ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
 import {motion,AnimatePresence,MotionConfig} from 'motion/react';
-import {KEY,LIMIT,SESSION,initial,parseState,fmt,signed,datekey,dateOf,clock,localTime,pauseEntryTimes,presets,sum,monthDays,weeksFor,stats,toggle,cycle,bulk,shiftWeek,compensate,dueAlerts,validLog,budgetSummary,timerStatus,workdayStatus,workMinutes,plannedWorkday,absenceLabel,setAbsence,leavePeriodDays,weekPreset,shiftTimes,isPaidFree,isZotteSunday,weekWorkKeys,effectiveAbsence,isDormantSaturday,effectiveShiftTimes,effectiveDayLimit,hasEndOverride,setShiftEnd,notificationPrefs,ALERT_LEADS,SHIFT_LEADS,alertTitle,dueShiftReminder,currentPauseAlert,lunchTimes,setLunch,zotteFreeDay,setZotteFreeDay,setOfficeDays,freeDayChangeDate,wholeWeek,weekAction,applyWeekAction,restoreClearedDays,type ClearedDays,type NotificationPrefs,type Absence,type State,type Log,type Shift} from './model';
+import {KEY,LIMIT,SESSION,initial,parseState,fmt,signed,datekey,dateOf,clock,localTime,pauseEntryTimes,presets,sum,monthDays,weeksFor,stats,toggle,cycle,bulk,shiftWeek,compensate,dueAlerts,validLog,budgetSummary,timerStatus,workdayStatus,workMinutes,plannedWorkday,absenceLabel,setAbsence,leavePeriodDays,weekPreset,shiftTimes,isPaidFree,isZotteSunday,weekWorkKeys,effectiveAbsence,isDormantSaturday,effectiveShiftTimes,effectiveDayLimit,timeAt,hasEndOverride,setShiftEnd,notificationPrefs,ALERT_LEADS,SHIFT_LEADS,alertTitle,dueShiftReminder,currentPauseAlert,lunchTimes,setLunch,zotteFreeDay,setZotteFreeDay,setOfficeDays,freeDayChangeDate,wholeWeek,weekAction,applyWeekAction,restoreClearedDays,type ClearedDays,type NotificationPrefs,type Absence,type State,type Log,type Shift} from './model';
 import {BACKUP_KEY,persistChange,showAlert,prepareOffline,mergeBackup} from './reliability';
 import {Drawer} from '@base-ui/react/drawer';
 import NumberFlow from '@number-flow/react';
@@ -62,6 +62,11 @@ function LunchToday({day,times,shiftEnd,mutate,onEdit}:{day:string;times:ReturnT
 const shortDuration=(seconds:number)=>fmt(seconds).replace(/^0(?=\d:)/,'');
 function Today({s,now,onEdit,onPlan,onHistory,onLunch,onPause,alert,mutate}:{s:State;now:number;onEdit:()=>void;onPlan:()=>void;onHistory:()=>void;onLunch:()=>void;onPause:()=>void;alert:string;mutate:Mutate}){
  const k=datekey(new Date(now)),a=s.active,logCount=s.logs.filter(x=>x.day===k).length,status=timerStatus(s,now),w=workdayStatus(s,now);
+ const todayStart=timeAt(k,'00:00');
+ const lastPauseEnd=s.logs.reduce<number|null>((latest,log)=>{
+  if(log.end<todayStart||log.end>now)return latest;
+  return latest===null?log.end:Math.max(latest,log.end);
+ },null);
  const {remaining:r,e,targetLeft}=status;
  const trend=useMemo(()=>pauseTrend(s,k),[s,k]),suggestion=useMemo(()=>nextPause(s,now,trend),[s,Math.floor(now/60000),trend]);
  const advice=suggestion&&now>suggestion.end?nextPause(s,now,trend):suggestion;
@@ -85,7 +90,7 @@ function Today({s,now,onEdit,onPlan,onHistory,onLunch,onPause,alert,mutate}:{s:S
  }else if(!a&&advice){
   const duration=advice.duration+' min';
   if(now>=advice.start)hint=`Nu past een pauze van ${duration}`;
-  else if(advice.start===advice.end)hint=`Om ${shortClock(advice.start)} past een pauze van ${duration}`;
+  else if(advice.start===advice.end)hint=`Om ${shortClock(advice.start)} heb je tijd voor ${lastPauseEnd===null?'':'nog eens '}${advice.duration} minuten.`;
   else hint=`Een pauze van ${duration} past als je start tussen ${shortClock(advice.start)} en ${shortClock(advice.end)}`;
  }else if(!a&&w.phase==='before'){
   hint=`Je begint over ${workMinutes(w.remaining??0,true)}`;
@@ -110,7 +115,10 @@ function Today({s,now,onEdit,onPlan,onHistory,onLunch,onPause,alert,mutate}:{s:S
   </motion.button>
  </div>
  <div className="today-support">
-  <div className="today-hint">{hint&&<p className="muted hero-hint">{hint}</p>}</div>
+  <div className="today-hint">
+   {hint&&<p className="muted hero-hint">{hint}</p>}
+   {!a&&lastPauseEnd!==null&&<p className="muted today-last-pause">Sinds je laatste pauze: {shortDuration((now-lastPauseEnd)/1000)}</p>}
+  </div>
   <button type="button" className="today-disclosure" aria-expanded={expanded} aria-controls="today-details" aria-label={expanded?'Overzicht verbergen':'Overzicht tonen'} onClick={toggleDetails}>
    Overzicht <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
   </button>
@@ -385,14 +393,14 @@ function Insights({s,now,month,onMove,onEdit}:{s:State;now:number;month:Date;onM
   </div>
  </>
 }
-function Sheet({children,onClose,title,onBack,blurBackground=false,popupClassName=''}:{children:ReactNode;onClose:()=>void;title:string;onBack?:()=>void;blurBackground?:boolean;popupClassName?:string}){
+function Sheet({children,onClose,title,onBack,backLabel='Terug naar instellingen',blurBackground=false,popupClassName=''}:{children:ReactNode;onClose:()=>void;title:string;onBack?:()=>void;backLabel?:string;blurBackground?:boolean;popupClassName?:string}){
  const [open,setOpen]=useState(!blurBackground);
  useEffect(()=>{
   if(!blurBackground)return;
   const frame=requestAnimationFrame(()=>setOpen(true));
   return ()=>cancelAnimationFrame(frame);
  },[blurBackground]);
- const contentRef=useRef<HTMLDivElement>(null);const headingRef=useRef<HTMLDivElement>(null);const prevTitle=useRef(title);useEffect(()=>{if(prevTitle.current!==title){prevTitle.current=title;contentRef.current?.scrollTo({top:0});headingRef.current?.focus()}},[title]);return <Drawer.Root open={open} swipeDirection="down" onOpenChange={v=>setOpen(v)} onOpenChangeComplete={v=>{if(!v)onClose()}}><Drawer.Portal><Drawer.Backdrop className={blurBackground?"sheet-backdrop settings-backdrop":"sheet-backdrop"}/><Drawer.Viewport className="sheet-viewport"><Drawer.Popup className={'sheet-popup '+popupClassName}><div className="sheet-grip" aria-hidden="true"/><Drawer.Content className="sheet-content" ref={contentRef}><div className="row sheet-heading"><div className="sheet-title-group" ref={headingRef} tabIndex={-1}>{onBack&&<button type="button" className="smallbtn settings-back" aria-label="Terug naar instellingen" onClick={onBack}><Icon name="left"/></button>}<Drawer.Title>{title}</Drawer.Title></div><Drawer.Close className="smallbtn">Sluiten</Drawer.Close></div>{children}</Drawer.Content></Drawer.Popup></Drawer.Viewport></Drawer.Portal></Drawer.Root>}
+ const contentRef=useRef<HTMLDivElement>(null);const headingRef=useRef<HTMLDivElement>(null);const prevTitle=useRef(title);useEffect(()=>{if(prevTitle.current!==title){prevTitle.current=title;contentRef.current?.scrollTo({top:0});headingRef.current?.focus()}},[title]);return <Drawer.Root open={open} swipeDirection="down" onOpenChange={v=>setOpen(v)} onOpenChangeComplete={v=>{if(!v)onClose()}}><Drawer.Portal><Drawer.Backdrop className={blurBackground?"sheet-backdrop settings-backdrop":"sheet-backdrop"}/><Drawer.Viewport className="sheet-viewport"><Drawer.Popup className={'sheet-popup '+popupClassName}><div className="sheet-grip" aria-hidden="true"/><Drawer.Content className="sheet-content" ref={contentRef}><div className="row sheet-heading"><div className="sheet-title-group" ref={headingRef} tabIndex={-1}>{onBack&&<button type="button" className="smallbtn settings-back" aria-label={backLabel} onClick={onBack}><Icon name="left"/></button>}<Drawer.Title>{title}</Drawer.Title></div><Drawer.Close className="smallbtn">Sluiten</Drawer.Close></div>{children}</Drawer.Content></Drawer.Popup></Drawer.Viewport></Drawer.Portal></Drawer.Root>}
 function Edit({old,mutate,onClose}:{old?:Log;mutate:Mutate;onClose:()=>void}){
  const now=Date.now(),[day,setDay]=useState(old?.day||datekey(new Date(now)));
  const [start,setStart]=useState(localTime(old?.start??Math.max(new Date(day+'T00:00:00').getTime(),now-300000)));
@@ -510,17 +518,47 @@ function Welcome({onClose,onStart,mutate}:{onClose:()=>void;onStart:()=>void;mut
   <button className="primary welcome-start" onClick={start}>Plan mijn shiften</button><button className="smallbtn welcome-skip" onClick={onClose}>Later instellen</button>
  </Sheet>
 }
-function Settings({s,onClose,mutate,offline,keepAwake,setKeepAwake,awake}:{s:State;onClose:()=>void;mutate:Mutate;offline:string;keepAwake:boolean;setKeepAwake:(v:boolean)=>void;awake:boolean}){const [msg,setMsg]=useState(''),[pending,setPending]=useState<string|null>(null);const from=freeDayChangeDate(s,datekey(new Date()));const [page,setPage]=useState<'root'|'work'|'rules'|'advice'|'notices'|'data'>('root');
- const title={root:'Instellingen',work:'Werkregeling',rules:'Pauzes & lunch',advice:'Pauzes voorstellen',notices:'Meldingen',data:'App & gegevens'}[page];
- const menu=[{id:'work',icon:'shifts',label:'Werkregeling',detail:s.officeDays?s.officeDays.map(day=>officeWeekdays[day-1]).join(' en ')+' op kantoor':weekDayNames[zotteFreeDay(s,from)-1]+' vrij bij zotte shift'},{id:'rules',icon:'today',label:'Pauzes & lunch',detail:'15–30 min per dag · 10 min per pauze'},{id:'advice',icon:'spark',label:'Pauzes voorstellen',detail:'Wanneer een pauze past'},{id:'notices',icon:'bell',label:'Meldingen',detail:'Pauzemeldingen '+(notificationPrefs(s).smart===false?'uit':'aan')},{id:'data',icon:'phone',label:'App & gegevens',detail:'Scherm en back-up'}] as const;
+function Settings({s,onClose,mutate,offline,keepAwake,setKeepAwake,awake}:{s:State;onClose:()=>void;mutate:Mutate;offline:string;keepAwake:boolean;setKeepAwake:(v:boolean)=>void;awake:boolean}){const [msg,setMsg]=useState(''),[pending,setPending]=useState<string|null>(null);const from=freeDayChangeDate(s,datekey(new Date()));const [page,setPage]=useState<'root'|'work'|'notices'|'data'|'help'>('root');
+ const [noticesBack,setNoticesBack]=useState<'root'|'help'>('root');
+ const title={root:'Instellingen',work:'Werkregeling',notices:'Meldingen',data:'App & gegevens',help:'Uitleg'}[page];
+ const menu=[{id:'work',icon:'shifts',label:'Werkregeling',detail:s.officeDays?s.officeDays.map(day=>officeWeekdays[day-1]).join(' en ')+' op kantoor':weekDayNames[zotteFreeDay(s,from)-1]+' vrij bij zotte shift'},{id:'notices',icon:'bell',label:'Meldingen',detail:'Pauzemeldingen '+(notificationPrefs(s).smart===false?'uit':'aan')},{id:'data',icon:'phone',label:'App & gegevens',detail:'Scherm en back-up'}] as const;
  const browserPermission=typeof Notification==='undefined'?null:Notification.permission;
  const permission=browserPermission===null?'Meldingen niet beschikbaar':{granted:'Meldingen staan aan',denied:'Meldingen staan uit',default:'Geef toestemming voor meldingen'}[browserPermission];
- const navigate=(v:typeof page)=>{if(page==='data'&&v!=='data')setPending(null);setMsg('');setPage(v)};
- return <Sheet blurBackground onClose={onClose} title={title} onBack={page==='root'?undefined:()=>navigate('root')}>
- {page==='root'&&<><div className="settings-menu">{menu.map(item=><motion.button type="button" className="settings-menu-row" key={item.id} whileTap={{scale:.98}} onClick={()=>navigate(item.id)}><span className="settings-menu-icon"><Icon name={item.icon}/></span><span className="settings-menu-copy"><strong>{item.label}</strong><span className="muted">{item.detail}</span></span><Icon name="right"/></motion.button>)}</div><p className="muted settings-version">break. · v0.14.15</p></>}
+ const navigate=(v:typeof page)=>{
+  if(page==='data'&&v!=='data')setPending(null);
+  if(v==='notices')setNoticesBack(page==='help'?'help':'root');
+  setMsg('');
+  setPage(v);
+ };
+ const back=page==='notices'?noticesBack:'root';
+ return <Sheet blurBackground onClose={onClose} title={title} onBack={page==='root'?undefined:()=>navigate(back)} backLabel={back==='help'?'Terug naar uitleg':undefined}>
+ {page==='root'&&<><div className="settings-menu">{menu.map(item=><motion.button type="button" className="settings-menu-row" key={item.id} whileTap={{scale:.98}} onClick={()=>navigate(item.id)}><span className="settings-menu-icon"><Icon name={item.icon}/></span><span className="settings-menu-copy"><strong>{item.label}</strong><span className="muted">{item.detail}</span></span><Icon name="right"/></motion.button>)}<button type="button" className="settings-menu-row settings-help-row" onClick={()=>navigate('help')}><span>Uitleg</span><Icon name="right"/></button></div><p className="muted settings-version">break. · v0.14.15</p></>}
  {page==='work'&&<><section className="notification-settings"><label className="row notification-toggle"><span>Vrije dag bij zotte shift</span><FreeDaySelect value={zotteFreeDay(s,from)} onChange={v=>{if(mutate(x=>setZotteFreeDay(x,freeDayChangeDate(x,datekey(new Date())),v)))toast.success('Vrije dag aangepast',{description:'Controleer je planning.'})}}/></label><p className="muted">Geldt vanaf {dateOf(from).toLocaleDateString('nl-BE',{weekday:'short',day:'numeric',month:'short'})}. Eerdere weken blijven ongewijzigd. Controleer je planning.</p></section><OfficeDaySettings saved={s.officeDays} mutate={mutate}/></>}
- {page==='rules'&&<><div className="settings-limits"><div><span className="muted">Per dag</span><strong>15–30 min</strong></div><div><span className="muted">Per pauze</span><strong>10 min</strong></div></div><div className="settings-rule-copy"><p className="muted">Bij maximaal 4 uur geplande werktijd krijg je 15 min pauze. Bij meer dan 4 uur krijg je 30 min. Je lunch telt niet mee als werktijd.</p><h3>Lunch</h3><p className="muted">Vul op Vandaag in hoe laat je lunch begint. Je lunch duurt 30 minuten. Als je gesprek uitloopt, tik je op de lunchtijd om die te verschuiven.</p><h3>Wanneer mag je pauzeren?</h3><p className="muted">Neem geen pauze in het eerste of laatste halfuur van je shift. Hou ook een halfuur vrij vóór en na je lunch.</p></div></>}
- {page==='advice'&&<div className="settings-rule-copy"><p className="muted">Break kijkt naar je shift, lunch en vorige pauzes om een moment en een duur voor te stellen. Je hoeft je pauzetijd niet op te gebruiken.</p><h3>Je persoonlijke ritme</h3><p className="muted">Hoe vaker je pauzes bijhoudt, hoe beter de voorstellen bij je passen. Vul je lunchtijd in om voorstellen te zien.</p><button className="settings-link" onClick={()=>navigate('notices')}>Pauzemeldingen aanpassen <Icon name="right"/></button></div>}
+ {page==='help'&&<div className="settings-help-page">
+  <section aria-labelledby="settings-help-rules">
+   <h3 id="settings-help-rules">Pauzes &amp; lunch</h3>
+   <div className="settings-limits">
+    <div><span className="muted">Per dag</span><strong>15–30 min</strong></div>
+    <div><span className="muted">Per pauze</span><strong>10 min</strong></div>
+   </div>
+   <div className="settings-rule-copy">
+    <p className="muted">Bij maximaal 4 uur geplande werktijd krijg je 15 min pauze. Bij meer dan 4 uur krijg je 30 min. Je lunch telt niet mee als werktijd.</p>
+    <h4>Lunch</h4>
+    <p className="muted">Vul op Vandaag in hoe laat je lunch begint. Je lunch duurt 30 minuten. Als je gesprek uitloopt, tik je op de lunchtijd om die te verschuiven.</p>
+    <h4>Wanneer mag je pauzeren?</h4>
+    <p className="muted">Neem geen pauze in het eerste of laatste halfuur van je shift. Hou ook een halfuur vrij vóór en na je lunch.</p>
+   </div>
+  </section>
+  <section aria-labelledby="settings-help-advice">
+   <h3 id="settings-help-advice">Pauzes voorstellen</h3>
+   <div className="settings-rule-copy">
+    <p className="muted">Break kijkt naar je shift, lunch en vorige pauzes om een moment en een duur voor te stellen. Je hoeft je pauzetijd niet op te gebruiken.</p>
+    <h4>Je persoonlijke ritme</h4>
+    <p className="muted">Hoe vaker je pauzes bijhoudt, hoe beter de voorstellen bij je passen. Vul je lunchtijd in om voorstellen te zien.</p>
+    <button type="button" className="settings-link" onClick={()=>navigate('notices')}>Pauzemeldingen aanpassen <Icon name="right"/></button>
+   </div>
+  </section>
+ </div>}
  {page==='notices'&&<><div className="notification-delivery"><strong>{permission}</strong>{browserPermission==='denied'&&<p className="muted">Sta meldingen toe in je browserinstellingen om te testen.</p>}{browserPermission!==null&&browserPermission!=='denied'&&<button className="smallbtn" onClick={async()=>{try{const p=await Notification.requestPermission();if(p!=='granted'){setMsg('Meldingen niet toegestaan');return;}setMsg(await showAlert('Je waarschuwingen staan klaar.','Meldingen werken','break-test')?'Testmelding verstuurd.':'Je testmelding is niet verstuurd. Voeg break. toe aan je beginscherm en probeer opnieuw.')}catch{setMsg('Niet beschikbaar in deze browser.')}}}>{browserPermission==='granted'?'Testmelding sturen':'Toestaan en testen'}</button>}</div>{msg&&<p className="muted settings-feedback" role="status">{msg}</p>}<NotificationSettings s={s} mutate={mutate}/></>}
  {page==='data'&&<>{'wakeLock' in navigator&&<label className="row wake-option"><span>Scherm aan tijdens je pauze{keepAwake&&s.active&&!awake?' · niet actief':''}</span><input type="checkbox" role="switch" className="setting-switch" checked={keepAwake} onChange={e=>setKeepAwake(e.target.checked)}/></label>}<div className="settings-actions"><button className="secondary" onClick={()=>exportData(s)}>Back-up maken (JSON)</button><button className="secondary" onClick={()=>{try{const raw=localStorage.getItem(BACKUP_KEY);if(!raw){setMsg("Nog geen vorige versie opgeslagen.");return;}const url=URL.createObjectURL(new Blob([raw],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="break-vorige-versie.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch{setMsg("Backup niet beschikbaar.")}}}>Vorige back-up downloaden</button></div><div className="import-area"><h3>Gegevens overzetten</h3><p className="muted">Safari en de beginscherm-app kunnen aparte opslag hebben. Exporteer in de oude omgeving en importeer hier. Bestaande shiften blijven behouden.</p><label className="secondary file-label">Back-up terugzetten<input type="file" accept=".json,application/json" onChange={async e=>{const file=e.target.files?.[0];e.target.value="";if(!file)return;try{if(file.size>5000000)throw Error("Bestand te groot");const raw=await file.text();parseState(raw);mergeBackup(s,raw);setPending(raw);setMsg("Backup gecontroleerd. Bevestig om ontbrekende gegevens toe te voegen.")}catch(err){setPending(null);setMsg(err instanceof Error?err.message:"Ongeldige backup")}}}/></label>{pending&&<div className="row"><button className="smallbtn" onClick={()=>{setPending(null);setMsg("Import geannuleerd.")}}>Annuleer</button><button className="secondary" onClick={()=>{let problem="";const ok=mutate(x=>{try{return mergeBackup(x,pending)}catch(err){problem=err instanceof Error?err.message:"Importconflict";return x}});setMsg(problem||(ok?"Backup toegevoegd. Bestaande gegevens behouden.":"Import mislukt."));if(ok&&!problem)setPending(null)}}>Gegevens toevoegen</button></div>}</div><p className="muted version-line">{offline}</p></>}
  {msg&&page!=='notices'&&<p className="muted settings-feedback" role="status">{msg}</p>}
