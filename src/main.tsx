@@ -20,7 +20,6 @@ function TimeDigits({seconds,plus=false,countDown=false,animate=true}:{seconds:n
  const n=Math.max(0,Math.floor(seconds)),trend=countDown?-1:1;
  return <span className="time-digits" aria-label={(plus?'+':'')+fmt(n)}>{plus&&<span aria-hidden="true">+</span>}<span aria-hidden="true"><NumberFlow value={Math.floor(n/60)} format={digitFormat} locales="nl-BE" animated={animate} trend={trend} transformTiming={digitTiming} spinTiming={digitTiming}/><span>:</span><NumberFlow value={n%60} format={digitFormat} locales="nl-BE" animated={animate} trend={trend} digits={{1:{max:5}}} transformTiming={digitTiming} spinTiming={digitTiming}/></span></span>
 }
-function Metric({label,value,detail,kind=''}:{label:string;value:ReactNode;detail?:string;kind?:string}){return <div className="metric"><span className="muted">{label}</span><strong className={kind}>{value}</strong>{detail&&<span className="muted">{detail}</span>}</div>}
 function MonthBar({month,onMove}:{month:Date;onMove:(n:number)=>void}){return <div className="row monthbar"><button className="iconbtn" aria-label="Vorige maand" onClick={()=>onMove(-1)}><Icon name="left"/></button><h2>{month.toLocaleDateString('nl-BE',{month:'long',year:'numeric'})}</h2><button className="iconbtn" aria-label="Volgende maand" onClick={()=>onMove(1)}><Icon name="right"/></button></div>}
 function History({logs,onEdit}:{logs:Log[];onEdit:(log:Log)=>void}){return logs.length?<>{[...logs].sort((a,b)=>a.start-b.start).map(x=><div className="row log" key={x.id}><div><strong>{clock(x.start)} – {clock(x.end)}</strong><p className={(x.end-x.start)/1000>SESSION?"warn log-duration":"muted log-duration"}>{fmt((x.end-x.start)/1000)} min{(x.end-x.start)/1000>SESSION&&<span> · +{fmt((x.end-x.start)/1000-SESSION)} boven limiet</span>}</p></div><button className="smallbtn" onClick={()=>onEdit(x)}>Wijzig</button></div>)}</>:<p className="muted">Nog geen pauzes.</p>}
 type Mutate=(fn:(s:State)=>State)=>boolean;
@@ -292,7 +291,12 @@ function Shifts({s,now,month,onMove,mutate,onDayEdit}:{s:State;now:number;month:
  </section>
 }
 function Insights({s,now,month,onMove,onEdit}:{s:State;now:number;month:Date;onMove:(n:number)=>void;onEdit:(x:Log)=>void}){
- const st=budgetSummary(s,month,now),[horizon,setHorizon]=useState(4),remaining=st.future.length,n=Math.max(1,Math.min(horizon,remaining||1)),debt=Math.max(0,-st.balance),target=compensate(st.balance,n),project=st.project;
+ const st=budgetSummary(s,month,now),[horizon,setHorizon]=useState(4),remaining=st.future.length,n=Math.max(1,Math.min(horizon,remaining||1)),debt=Math.max(0,-st.balance),project=st.project;
+ const dayLimits=new Map([...st.past,...st.future].map(day=>[day,effectiveDayLimit(s,day)]));
+ const averageLimit=(days:string[])=>days.length?days.reduce((total,day)=>total+(dayLimits.get(day)??LIMIT),0)/days.length:LIMIT;
+ const target=compensate(st.balance,n,averageLimit(st.future.slice(0,n)));
+ const monthLimits=[...new Set(dayLimits.values())];
+ const monthReference=monthLimits.length>1?null:monthLimits[0]??LIMIT;
  const [selected,setSelected]=useState<string|null>(null);
  const trendDay=datekey(new Date(now)),trend=useMemo(()=>pauseTrend(s,trendDay,false),[s,trendDay]);
  const chartValues=new Map(st.past.map(day=>[day,sum(s,day,now)]));
@@ -300,6 +304,7 @@ function Insights({s,now,month,onMove,onEdit}:{s:State;now:number;month:Date;onM
  const latestPause=chartData.filter(entry=>entry.seconds>0).at(-1)?.day;
  const selectedDay=selected&&st.days.includes(selected)?selected:latestPause??st.past.at(-1)??null;
  const selectedSeconds=selectedDay?chartValues.get(selectedDay):undefined;
+ const chartLimit=(selectedDay?dayLimits.get(selectedDay):undefined)??monthReference;
  const selectedMinutes=selectedSeconds===undefined?0:Math.floor(selectedSeconds/60);
  const leftoverSeconds=selectedSeconds===undefined?0:Math.floor(selectedSeconds%60);
  const selectedDuration=leftoverSeconds?`${selectedMinutes} min ${leftoverSeconds} sec`:`${selectedMinutes} min`;
@@ -318,11 +323,11 @@ function Insights({s,now,month,onMove,onEdit}:{s:State;now:number;month:Date;onM
     <p role="status">{selectedDay?(selectedSeconds===undefined?'Nog niet gewerkt':selectedDuration+' gepauzeerd'):'Nog geen pauzes'}</p>
    </div>
    <Suspense fallback={<div className="pause-chart" aria-hidden="true"/>}>
-    <PauseChart data={chartData} selected={selectedDay} onSelect={setSelected}/>
+    <PauseChart data={chartData} selected={selectedDay} onSelect={setSelected} limit={chartLimit}/>
    </Suspense>
   </section>
   <dl className="insights-metrics" aria-label="Cijfers voor deze maand">
-   <div><dt>Maandgemiddelde</dt><dd className={st.avg>LIMIT?'warn':undefined}>{st.past.length?fmt(st.avg):'—'}</dd></div>
+   <div><dt>Maandgemiddelde</dt><dd className={st.avg>averageLimit(st.past)?'warn':undefined}>{st.past.length?fmt(st.avg):'—'}</dd></div>
    <div><dt>{st.balance<0?'Te veel pauze':'Pauzetijd over'}</dt><dd className={st.balance<0?'warn':undefined}>{(st.balance<0?'+':'')+fmt(Math.abs(st.balance))}</dd></div>
   </dl>
   <div className="insights-disclosures">
@@ -350,8 +355,8 @@ function Insights({s,now,month,onMove,onEdit}:{s:State;now:number;month:Date;onM
       {remaining?<>
        <label htmlFor="horizon">Over hoeveel werkdagen?</label>
        <select id="horizon" value={n} onChange={event=>setHorizon(+event.target.value)}>{Array.from({length:remaining},(_,i)=>i+1).map(v=><option key={v} value={v}>{v} {v===1?'werkdag':'werkdagen'}</option>)}</select>
-       <dl className="insights-facts"><div><dt>Pauzetijd per werkdag</dt><dd className={target<0?'warn':undefined}>{target<0?'Niet haalbaar':fmt(target)}</dd></div></dl>
-       <p className="muted">{target<0?'Kies meer werkdagen.':fmt(debt/n)+' minder per werkdag.'}</p>
+       <dl className="insights-facts"><div><dt>Gemiddelde pauzetijd per werkdag</dt><dd className={target<0?'warn':undefined}>{target<0?'Niet haalbaar':fmt(target)}</dd></div></dl>
+       <p className="muted">{target<0?'Kies meer werkdagen.':'Gemiddeld '+fmt(debt/n)+' minder per werkdag.'}</p>
       </>:<p className="muted">Plan eerst je volgende werkdagen in Shiften.</p>}
       <p className="muted">Hou je aan de pauzeregels, ook als je nog tijd over hebt.</p>
      </section>}
