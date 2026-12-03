@@ -1,4 +1,4 @@
-import {useState,useEffect,useRef,useCallback,useMemo, type FormEvent, type ReactNode} from 'react';
+import {useState,useEffect,useRef,useCallback,useMemo,lazy,Suspense, type FormEvent, type ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
 import {motion,AnimatePresence,MotionConfig} from 'motion/react';
 import {KEY,LIMIT,SESSION,initial,parseState,fmt,signed,datekey,dateOf,clock,localTime,presets,elapsed,sum,monthDays,weeksFor,stats,toggle,cycle,bulk,shiftWeek,compensate,dueAlerts,validLog,budgetSummary,timerStatus,workdayStatus,workMinutes,plannedWorkday,absenceLabel,setAbsence,leavePeriodDays,weekPreset,shiftTimes,isPaidFree,isZotteSunday,weekWorkKeys,effectiveAbsence,isDormantSaturday,effectiveShiftTimes,hasEndOverride,setShiftEnd,notificationPrefs,ALERT_LEADS,SHIFT_LEADS,alertTitle,dueShiftReminder,currentPauseAlert,lunchTimes,setLunch,zotteFreeDay,setZotteFreeDay,setOfficeDays,freeDayChangeDate,wholeWeek,weekAction,applyWeekAction,restoreClearedDays,type ClearedDays,type NotificationPrefs,type Absence,type State,type Log,type Shift} from './model';
@@ -8,6 +8,8 @@ import NumberFlow from '@number-flow/react';
 import {Toaster,toast} from 'sonner';
 import {pauseTrend,pauseAdvice,nextPause,smartPauseReminder,shortClock,pauseStartWarning} from './pause-advice';
 import './style.css';
+
+const PauseChart=lazy(()=>import('./pause-chart'));
 
 const paths:Record<string,ReactNode>={today:<><circle cx="12" cy="13" r="8"/><path d="M12 9v5l3 2M9 2h6"/></>,shifts:<><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m5 5h.01M12 15h.01M16 15h.01"/></>,insights:<path d="M4 19V5m0 14h16M8 15v-4m4 4V7m4 8v-6m4 6V4"/>,add:<path d="M12 5v14M5 12h14"/>,settings:<><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2" fill="var(--paper)"/><circle cx="15" cy="17" r="2" fill="var(--paper)"/></>,play:<path d="m9 5 11 7-11 7Z"/>,stop:<rect x="6" y="6" width="12" height="12" rx="2"/>,leave:<><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></>,holiday:<><path d="M12 3l2.5 5.5 6 .8-4.5 4.2 1.2 6-5.2-3-5.2 3 1.2-6L3.5 9.3l6-.8Z"/></>,restore:<><path d="M4 10a8 8 0 1 1 2 8M4 4v6h6"/></>,all:<path d="m2 12 4 4 8-9m-3 9 2 2 9-11"/>,left:<path d="m15 6-6 6 6 6"/>,right:<path d="m9 6 6 6-6 6"/>,bell:<><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></>,spark:<path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z"/>,phone:<><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 18h4"/></>,lunch:<path d="M5 3v7m3-7v7m3-7v7M5 10c0 4 6 4 6 0M8 13v8M17 3v18m0-18c4 2 4 7 0 9"/>};
 function Icon({name}:{name:string}){return <svg viewBox="0 0 24 24" aria-hidden="true">{paths[name]}</svg>}
@@ -293,22 +295,15 @@ function Insights({s,now,month,onMove,onEdit}:{s:State;now:number;month:Date;onM
  const [selected,setSelected]=useState<string|null>(null),selectedDay=selected&&st.days.includes(selected)?selected:null;
  const trendDay=datekey(new Date(now)),trend=useMemo(()=>pauseTrend(s,trendDay,false),[s,trendDay]);
  const chartValues=new Map(st.past.map(day=>[day,sum(s,day,now)]));
- const chartMax=Math.ceil(Math.max(40*60,...chartValues.values())/600)*600;
+ const chartData=st.days.map(day=>({day,seconds:chartValues.get(day)??0}));
  const selectedSeconds=selectedDay?chartValues.get(selectedDay):undefined;
  const selectedMinutes=selectedSeconds===undefined?0:Math.floor(selectedSeconds/60);
  const leftoverSeconds=selectedSeconds===undefined?0:Math.floor(selectedSeconds%60);
  const selectedDuration=leftoverSeconds?`${selectedMinutes} min ${leftoverSeconds} sec`:`${selectedMinutes} min`;
  const group=(t:number)=>{const ds=st.past.filter(k=>s.days[k]?.s===t);return ds.length?fmt(ds.reduce((a,k)=>a+sum(s,k,now),0)/ds.length):'—'};
- return <><MonthBar month={month} onMove={onMove}/><section className="surface"><span className="eyebrow">Maandgemiddelde</span><div className={'number '+(st.avg>LIMIT?'warn':'good')} style={{margin:'9px 0'}}>{st.past.length?fmt(st.avg):'—'}</div><p className="muted">{st.past.length} {st.past.length===1?'werkdag':'werkdagen'} {month.getFullYear()===new Date(now).getFullYear()&&month.getMonth()===new Date(now).getMonth()?'tot en met vandaag':'in deze maand'}{st.open?' · vandaag telt pas mee na je shift':''}</p> {st.past.length>0&&st.avg===LIMIT&&<p className="insight-summary">Gemiddeld 30 min per werkdag</p>}<div className="bars interactive-bars" aria-hidden="true">
- <div className="chart-limit" style={{bottom:LIMIT/chartMax*100+'%'}}><span>{LIMIT/60} min</span></div>
- {st.days.map(day=>{
-  const used=chartValues.get(day)??0;
-  return <div key={day} className={'bar-hit'+(selectedDay===day?' selected':'')} data-empty={used===0||undefined} onClick={()=>setSelected(day)}>
-   <span className="bar" style={{height:used/chartMax*100+'%'}}/>
-  </div>;
- })}
- </div>
- <div className="row muted" aria-hidden="true"><span>1</span><span>{st.days.length}</span></div>
+ return <><MonthBar month={month} onMove={onMove}/><section className="surface"><span className="eyebrow">Maandgemiddelde</span><div className={'number '+(st.avg>LIMIT?'warn':'good')} style={{margin:'9px 0'}}>{st.past.length?fmt(st.avg):'—'}</div><p className="muted">{st.past.length} {st.past.length===1?'werkdag':'werkdagen'} {month.getFullYear()===new Date(now).getFullYear()&&month.getMonth()===new Date(now).getMonth()?'tot en met vandaag':'in deze maand'}{st.open?' · vandaag telt pas mee na je shift':''}</p> {st.past.length>0&&st.avg===LIMIT&&<p className="insight-summary">Gemiddeld 30 min per werkdag</p>}<Suspense fallback={<div className="pause-chart" aria-hidden="true"/>}>
+  <PauseChart data={chartData} selected={selectedDay} onSelect={setSelected}/>
+ </Suspense>
  <div className="row chart-picker">
   <label className="sr-only" htmlFor="insights-day">Dag in het pauzeoverzicht</label>
   <select id="insights-day" value={selectedDay??''} onChange={event=>setSelected(event.target.value||null)}>
