@@ -280,3 +280,24 @@ main.today-page{--today-gap:8px;padding-top:calc(7px + env(safe-area-inset-top))
 .today-layout .history-heading .add-log{font-weight:500}
 @media(max-width:350px){.today-layout .compact-metrics strong{display:block;margin-left:0}}
 @media(prefers-reduced-motion:reduce){.today-layout .ring .progress{transition:none!important}}
+
+/* Today: one disclosure, with the same live timer in both layouts. */
+main.today-page{display:flex;flex-direction:column;min-height:100dvh;width:100%}
+.today-page .today-view{display:flex;flex-direction:column;flex:1}
+.today-view .today-layout{flex:1;gap:0;--focus-motion:360ms cubic-bezier(.22,.75,.22,1)}
+.today-layout .compact-hero{display:flex;flex-direction:column;align-items:center;justify-content:center;flex-grow:0;flex-shrink:0;transition:flex-grow var(--focus-motion)}
+.today-layout.today-focus .compact-hero{flex-grow:1}
+.today-layout .compact-hero .ring{flex-shrink:0;transition:width var(--focus-motion)}
+.today-layout .compact-hero .number{transition:font-size var(--focus-motion)}
+.today-layout.today-focus .compact-hero .ring{width:clamp(170px,min(78vw,42dvh),300px)}
+.today-layout.today-focus .compact-hero .number{font-size:clamp(46px,min(17vw,9dvh),76px)}
+.today-disclosure{display:grid;place-items:center;min-height:44px;width:56px;padding:0;margin:2px auto 0;color:var(--muted);border-radius:14px}
+.today-disclosure svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;transform:rotate(180deg);transition:transform var(--focus-motion)}
+.today-focus .today-disclosure svg{transform:rotate(0)}
+.today-details{display:grid;grid-template-rows:1fr;opacity:1;visibility:visible;transition:grid-template-rows var(--focus-motion),opacity 220ms ease,visibility 0s}
+.today-focus .today-details{grid-template-rows:0fr;opacity:0;visibility:hidden;transition:grid-template-rows var(--focus-motion),opacity 180ms ease,visibility 0s 360ms}
+.today-details-clip{min-height:0;overflow:hidden}
+.today-details-content{display:flex;flex-direction:column;gap:var(--today-gap);padding:3px 4px 5px;margin-inline:0}
+.today-details-content>.hero-hint,.today-details-content>.active-day-budget{text-align:center;min-height:0;margin:0}
+.today-details-content>.hero-hint:empty{display:none}
+@media(max-height:520px){.today-layout.today-focus .compact-hero .ring{width:clamp(120px,32dvh,180px)}.today-layout.today-focus .compact-hero .number{font-size:40px}}
