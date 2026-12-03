@@ -53,7 +53,14 @@ export const elapsed=(s:State,now:number)=>s.active?Math.max(0,(now-s.active.sta
 export const sum=(s:State,k:string,now:number,include=true)=>s.logs.filter(x=>x.day===k).reduce((a,x)=>a+Math.max(0,(x.end-x.start)/1000),0)+(include&&s.active?.day===k?elapsed(s,now):0);
 export const monthDays=(d:Date)=>Array.from({length:new Date(d.getFullYear(),d.getMonth()+1,0).getDate()},(_,i)=>datekey(new Date(d.getFullYear(),d.getMonth(),i+1)));
 export function weeksFor(d:Date){const slots:(string|null)[]=Array((new Date(d.getFullYear(),d.getMonth(),1).getDay()+6)%7).fill(null).concat(monthDays(d));while(slots.length%7)slots.push(null);return Array.from({length:slots.length/7},(_,i)=>slots.slice(i*7,i*7+7))}
-export function stats(s:State,d:Date,now:number){const days=monthDays(d),today=datekey(new Date(now)),past=days.filter(k=>k<=today&&(plannedWorkday(s,k)||s.logs.some(x=>x.day===k)||s.active?.day===k)),future=days.filter(k=>k>today&&plannedWorkday(s,k)),total=past.reduce((a,k)=>a+sum(s,k,now),0);return {days,past,future,total,avg:past.length?total/past.length:0,balance:past.length*LIMIT-total}}
+export function stats(s:State,d:Date,now:number){
+ const days=monthDays(d),today=datekey(new Date(now));
+ const past=days.filter(k=>k<=today&&(plannedWorkday(s,k)||s.logs.some(x=>x.day===k)||s.active?.day===k));
+ const future=days.filter(k=>k>today&&plannedWorkday(s,k));
+ const total=past.reduce((a,k)=>a+sum(s,k,now),0);
+ const balance=past.reduce((a,k)=>a+effectiveDayLimit(s,k),0)-total;
+ return {days,past,future,total,avg:past.length?total/past.length:0,balance};
+}
 export function toggle(s:State,now:number):State {if(s.active)return {...s,logs:[...s.logs,{id:crypto.randomUUID?.()??String(now),day:s.active.day,start:s.active.start,end:Math.max(now,s.active.start)}],active:null};return {...s,active:{day:datekey(new Date(now)),start:now},alerts:[]}}
 export function cycle(s:State,k:string,_w:string):State{if(effectiveAbsence(s,k)||isPaidFree(s,k)||isZotteSunday(s,k))return s;const days={...s.days},shift=weekPreset(s,k);if(isDormantSaturday(s,k)){days[k]={s:days[k].s,shift,zotteOnly:false};return {...s,days}}const n=((days[k]?.s||0)+1)%3;if(n===0)delete days[k];else days[k]={...days[k],s:n as DayState,shift,...(dateOf(k).getDay()===6?{zotteOnly:days[k]?.zotteOnly??(shift==='zotte')}:{})};return {...s,days}}
 export function bulk(s:State,keys:string[],_w:string):State{
@@ -71,12 +78,15 @@ export function bulk(s:State,keys:string[],_w:string):State{
  return {...s,days};
 }
 export function shiftWeek(s:State,w:string,_keys:string[],shift:Shift):State{const days={...s.days},weeks={...s.weeks};for(const k of wholeWeek(w)){weeks[monthRowKey(k)]=shift;if(days[k]){const old=days[k];days[k]={...old,shift,...(dateOf(k).getDay()===6?{zotteOnly:old.zotteOnly??(old.shift==='zotte')}:{})}}}return {...s,days,weeks}}
-export function compensate(balance:number,n:number){return LIMIT-Math.max(0,-balance)/Math.max(1,n)}
+export function compensate(balance:number,n:number,allowance=LIMIT){return allowance-Math.max(0,-balance)/Math.max(1,n)}
 export function dueAlerts(s:State,now:number){
- if(!s.active)return [];const e=elapsed(s,now),budget=Math.max(0,LIMIT-sum(s,s.active.day,now,false)),deadline=Math.min(SESSION,budget),daily=budget<SESSION,desc=daily?'je 30 minuten voor vandaag op zijn':'je 10 minuten in pauze bent',prefs=notificationPrefs(s);
+ if(!s.active)return [];
+ const day=s.active.day,e=elapsed(s,now),limit=effectiveDayLimit(s,day);
+ const budget=Math.max(0,limit-sum(s,day,now,false)),deadline=Math.min(SESSION,budget),prefs=notificationPrefs(s);
+ const desc=budget<SESSION?'je '+limit/60+' minuten voor vandaag op zijn':'je 10 minuten in pauze bent';
  const alerts:[string,number,string][]=[...prefs.leads].sort((a,b)=>b-a).filter(lead=>lead<deadline||lead===90||lead===30).map(lead=>[lead===90?'8.5':lead===30?'9.5':'lead-'+lead,Math.max(0,deadline-lead), 'Nog '+alertDuration(Math.ceil(Math.max(0,deadline-e)))+' voordat '+desc+'.']);
  if(prefs.session)alerts.push(['10',SESSION,'Je bent nu 10 minuten in pauze.']);
- if(prefs.budget)alerts.push(['budget',budget,'Je hebt vandaag 30 minuten gepauzeerd.']);
+ if(prefs.budget)alerts.push(['budget',budget,'Je hebt vandaag '+limit/60+' minuten gepauzeerd.']);
  return alerts.filter(([id,limit])=>e>=limit&&!s.alerts.includes(id)).sort((a,b)=>a[1]-b[1]);
 }
 function alertDuration(seconds:number){const m=Math.floor(seconds/60),r=seconds%60;return [m?m+' min':'',r?r+' sec':''].filter(Boolean).join(' ')||'0 sec'}
@@ -84,7 +94,7 @@ function alertDuration(seconds:number){const m=Math.floor(seconds/60),r=seconds%
 export function currentPauseAlert(s:State,now:number,due:ReturnType<typeof dueAlerts>){
  const last=due.at(-1);return last&&(last[0]==='10'||last[0]==='budget'||timerStatus(s,now).left>0)?last:null;
 }
-export function alertTitle(id:string){return id==='10'?'10 minuten gepauzeerd':id==='budget'?'Je 30 minuten zijn op':'Bijna aan je pauzelimiet'}
+export function alertTitle(id:string,limit=LIMIT){return id==='10'?'10 minuten gepauzeerd':id==='budget'?'Je '+limit/60+' minuten zijn op':'Bijna aan je pauzelimiet'}
 /** Best-effort once per day; no outdated reminders after the shift. */
 export function dueShiftReminder(s:State,now:number){
  const day=datekey(new Date(now)),lead=notificationPrefs(s).shiftLead,w=workdayStatus(s,now);
@@ -96,17 +106,20 @@ export function validLog(s:State,log:Log,now:number){return Number.isFinite(log.
 /** Today's unused time settles at the actual shift end; an active or unplanned day stays provisional. Excess counts immediately. */
 export function budgetSummary(s:State,month:Date,now:number){
  const st=stats(s,month,now),today=datekey(new Date(now)),open=st.past.includes(today)&&(workdayStatus(s,now).phase!=='done'||s.active?.day===today),used=open?sum(s,today,now):0;
- const settled=st.past.filter(k=>k!==today||!open),closedBalance=settled.reduce((a,k)=>a+LIMIT-sum(s,k,now),0);
- const balance=closedBalance-Math.max(0,used-LIMIT);
- const projectedTotal=st.total+st.future.length*LIMIT+(open?Math.max(0,LIMIT-used):0);
+ const limit=effectiveDayLimit(s,today);
+ const settled=st.past.filter(k=>k!==today||!open),closedBalance=settled.reduce((a,k)=>a+effectiveDayLimit(s,k)-sum(s,k,now),0);
+ const balance=closedBalance-Math.max(0,used-limit);
+ const futureAllowance=st.future.reduce((a,k)=>a+effectiveDayLimit(s,k),0);
+ const projectedTotal=st.total+futureAllowance+(open?Math.max(0,limit-used):0);
  const count=st.past.length+st.future.length;
  return {...st,balance,closedBalance,open,project:count?projectedTotal/count:0};
 }
 export function timerStatus(s:State,now:number){
- const today=datekey(new Date(now)),day=s.active?.day??today,used=sum(s,day,now),e=elapsed(s,now),remaining=LIMIT-used;
- const allowance=s.active?Math.max(0,Math.min(SESSION,LIMIT-sum(s,day,now,false))):LIMIT;
+ const today=datekey(new Date(now)),day=s.active?.day??today,limit=effectiveDayLimit(s,day);
+ const used=sum(s,day,now),e=elapsed(s,now),remaining=limit-used;
+ const allowance=s.active?Math.max(0,Math.min(SESSION,limit-sum(s,day,now,false))):limit;
  const left=Math.min(SESSION-e,remaining),urgent=!!s.active&&left<=90,over=!!s.active?left<=0:remaining<0;
- const progress=Math.max(0,Math.min(1,s.active?(allowance?e/allowance:1):remaining/LIMIT));
+ const progress=Math.max(0,Math.min(1,s.active?(allowance?e/allowance:1):remaining/limit));
  return {remaining,e,left,urgent,over,progress,allowance,displayLeft:Math.ceil(Math.max(0,left))};
 }
 
@@ -235,10 +248,25 @@ export function restoreClearedDays(s:State,removed:ClearedDays):State{
 
 /** A lunch is copied from the assigned schedule; never inferred from pause logs. */
 export function timeAt(day:string,value:string){return new Date(day+'T'+value+':00').getTime()}
+const LUNCH_DURATION=30*60_000;
+
+/** Daily allowance in seconds, based on the planned shift minus recorded lunch that overlaps it. */
+export function effectiveDayLimit(s:State,day:string):number{
+ const shift=effectiveShiftTimes(s,day);
+ if(!shift)return LIMIT;
+ const start=timeAt(day,shift[0]),end=timeAt(day,shift[1]);
+ const lunch=s.lunches?.[day];
+ let overlap=0;
+ if(validClock(lunch)){
+  const lunchStart=timeAt(day,lunch);
+  overlap=Math.max(0,Math.min(end,lunchStart+LUNCH_DURATION)-Math.max(start,lunchStart));
+ }
+ return end-start-overlap<=4*60*60_000?15*60:LIMIT;
+}
 export function lunchTimes(s:State,day:string):[number,number]|null{
  const value=s.lunches?.[day],shift=effectiveShiftTimes(s,day);
  if(!value||!shift)return null;
- const start=timeAt(day,value),end=start+30*60000;
+ const start=timeAt(day,value),end=start+LUNCH_DURATION;
  return start>=timeAt(day,shift[0])&&end<=timeAt(day,shift[1])?[start,end]:null;
 }
 export function setLunch(s:State,day:string,value:string|null):State{

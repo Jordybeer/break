@@ -72,6 +72,73 @@ test('legacy early-shift assignments can be restored after clearing without an e
 
 import {setLunch,lunchTimes,zotteFreeDay,setZotteFreeDay,timeAt} from '../src/model';
 import {legalPauseWindows,nextPause,smartPauseReminder} from '../src/pause-advice';
+const shortDayPlan={...initial(),days:{[day]:{s:1 as const,shift:'early' as const},[next]:{s:1 as const,shift:'early' as const}}};
+const shortDay=setLunch(setShiftEnd(shortDayPlan,day,'12:30'),day,'12:00');
+const shortDayWithPause={...shortDay,logs:[{id:'p',day,start:timeAt(day,'09:30'),end:timeAt(day,'09:38')}]};
+
+test('a planned workday gets 15 minutes at four net hours and 30 above that',()=>{
+ assert.equal(timerStatus(shortDay,t).remaining,900);
+ assert.equal(timerStatus(setShiftEnd(shortDay,day,'12:31'),t).remaining,1800);
+ assert.equal(timerStatus(setLunch(shortDay,day,null),t).remaining,1800);
+ assert.equal(timerStatus(setShiftEnd(shortDayPlan,day,'12:00'),t).remaining,900);
+});
+
+test('only the overlap with recorded lunch is deducted after shortening a shift',()=>{
+ const less=setShiftEnd(setLunch(shortDayPlan,day,'11:59'),day,'12:15');
+ const more=setShiftEnd(setLunch(shortDayPlan,day,'12:01'),day,'12:15');
+ const outside=setShiftEnd(setLunch(shortDayPlan,day,'12:30'),day,'12:15');
+ for(const s of [less,more,outside])assert.equal(lunchTimes(s,day),null);
+ assert.equal(timerStatus(less,t).remaining,900);
+ assert.equal(timerStatus(more,t).remaining,1800);
+ assert.equal(timerStatus(outside,t).remaining,1800);
+});
+
+test('short-day allowance is derived from saved planning and stays local to the date',()=>{
+ const restored=parseState(JSON.stringify(shortDay));
+ assert.deepEqual(restored,shortDay);
+ assert.equal(timerStatus(restored,t).remaining,900);
+ assert.equal(timerStatus(restored,timeAt(next,'10:00')).remaining,1800);
+ assert.equal(timerStatus(setAbsence(restored,[day],'leave'),t).remaining,1800);
+ assert.equal(timerStatus(initial(),t).remaining,1800);
+});
+
+test('an eight-minute break leaves a seven-minute timer allowance on a short day',()=>{
+ const idle=timerStatus(shortDayWithPause,t);
+ assert.equal(idle.remaining,420);
+ assert.equal(idle.progress,420/900);
+ const active=toggle(shortDayWithPause,t);
+ assert.equal(timerStatus(active,t).allowance,420);
+ assert.equal(timerStatus(active,t+390000).displayLeft,30);
+ assert.equal(timerStatus(active,t+420000).over,true);
+});
+
+test('short-day warnings and budget alert use the actual 15-minute limit',()=>{
+ const s=toggle(shortDayWithPause,t);
+ assert.deepEqual(dueAlerts(s,t+329000),[]);
+ assert.deepEqual(dueAlerts(s,t+330000),[
+  ['8.5',330,'Nog 1 min 30 sec voordat je 15 minuten voor vandaag op zijn.'],
+ ]);
+ const due=dueAlerts({...s,alerts:['8.5','9.5']},t+420000);
+ assert.deepEqual(due,[['budget',420,'Je hebt vandaag 15 minuten gepauzeerd.']]);
+ assert.equal(alertTitle('budget',900),'Je 15 minuten zijn op');
+});
+
+test('monthly balances and projections use each day’s allowance',()=>{
+ const third='2026-12-03';
+ const s=setShiftEnd({...shortDayWithPause,days:{...shortDayWithPause.days,[third]:{s:1,shift:'early'}}},third,'12:00');
+ assert.equal(stats(s,month,t).balance,420);
+ const open=budgetSummary(s,month,t);
+ assert.equal(open.balance,0);
+ assert.equal(open.project,1200);
+ const settled=budgetSummary(s,month,timeAt(day,'12:30'));
+ assert.equal(settled.closedBalance,420);
+ assert.equal(settled.balance,420);
+ assert.equal(settled.project,1060);
+ const over={...s,logs:[{id:'p',day,start:timeAt(day,'09:00'),end:timeAt(day,'09:16')}]};
+ assert.equal(budgetSummary(over,month,t).balance,-60);
+ assert.equal(compensate(-120,2,900),840);
+});
+
 test('assigned lunch is required and each full suggested break fits shift/lunch buffers',()=>{let s=cycle(initial(),day,day);const now=timeAt(day,'10:00');assert.equal(nextPause(s,now),null);s=setLunch(s,day,'12:30');assert.deepEqual(legalPauseWindows(s,day),[[timeAt(day,'09:00'),timeAt(day,'12:00')],[timeAt(day,'13:30'),timeAt(day,'16:30')]]);const a=nextPause(s,now)!;assert.ok(a.start>=timeAt(day,'09:00'));assert.ok(a.end+a.duration*60000<=timeAt(day,'12:00'));assert.equal(nextPause(s,timeAt(day,'16:31')),null);assert.equal(nextPause(s,timeAt(day,'08:20')),null);assert.throws(()=>setLunch(s,day,'16:45'));});
 test('lunch postponement moves buffers and early ending clips all suggestions',()=>{let s=setLunch(cycle(initial(),day,day),day,'12:45');assert.deepEqual(lunchTimes(s,day),[timeAt(day,'12:45'),timeAt(day,'13:15')]);assert.equal(legalPauseWindows(s,day)[0][1],timeAt(day,'12:15'));assert.equal(legalPauseWindows(s,day)[1][0],timeAt(day,'13:45'));s=setShiftEnd(s,day,'14:00');assert.equal(legalPauseWindows(s,day).length,1);assert.equal(nextPause(s,timeAt(day,'13:50')),null);assert.equal(lunchTimes(setLunch(s,day,null),day),null)});
 test('smart reminder defaults on, respects toggle, active timer and per-anchor dedup',()=>{const s=setLunch(cycle(initial(),day,day),day,'12:30'),now=timeAt(day,'10:00'),a=nextPause(s,now)!;assert.ok(smartPauseReminder(s,now,a));assert.equal(smartPauseReminder({...s,notificationPrefs:{...notificationPrefs(s),smart:false}},now,a),null);assert.equal(smartPauseReminder({...s,smartNotice:{day,anchor:a.anchor,at:now}},now,a),null);assert.equal(nextPause(toggle(s,now),now),null);const retry=nextPause(s,timeAt(day,'11:00'))!;assert.ok(retry.start>=timeAt(day,'11:00'));assert.ok(retry.end+retry.duration*60000<=timeAt(day,'12:00'));assert.equal(smartPauseReminder({...s,smartNotice:{day,anchor:a.anchor,at:now}},retry.start,retry),null)});
@@ -83,7 +150,7 @@ import {pauseStartWarning} from '../src/pause-advice';
 test('changing free day never modifies the elapsed part of a planned week',()=>{const mon='2026-12-07',tue='2026-12-08';assert.equal(freeDayChangeDate(initial(),tue),mon);assert.equal(freeDayChangeDate(cycle(initial(),mon,mon),tue),'2026-12-14')});
 test('manual registration is warned in first/last half hour and around known lunch',()=>{const s=setLunch(cycle(initial(),day,day),day,'12:30');for(const t of ['08:45','12:00','13:29','16:30'])assert.ok(pauseStartWarning(s,timeAt(day,t)));for(const t of ['09:00','11:59','13:30','16:29'])assert.equal(pauseStartWarning(s,timeAt(day,t)),null);assert.equal(pauseStartWarning(setLunch(s,day,null),timeAt(day,'12:30')),null)});
 
-test('unused time settles at exact effective shift end, including early departure',()=>{let s=cycle(initial(),day,day);s=setShiftEnd(s,day,'12:30');s={...s,logs:[{id:'x',day,start:timeAt(day,'10:00'),end:timeAt(day,'10:09')}]};const end=timeAt(day,'12:30');assert.equal(budgetSummary(s,month,end-1).open,true);assert.equal(budgetSummary(s,month,end-1).balance,0);const final=budgetSummary(s,month,end);assert.equal(final.open,false);assert.equal(final.balance,1260);assert.equal(final.project,540);assert.equal(budgetSummary(s,month,end+86400000).balance,1260)});
+test('unused time settles at exact effective shift end, including early departure',()=>{let s=cycle(initial(),day,day);s=setShiftEnd(s,day,'12:30');s={...s,logs:[{id:'x',day,start:timeAt(day,'10:00'),end:timeAt(day,'10:09')}]};const end=timeAt(day,'12:30');assert.equal(budgetSummary(s,month,end-1).open,true);assert.equal(budgetSummary(s,month,end-1).balance,0);const final=budgetSummary(s,month,end);assert.equal(final.open,false);assert.equal(final.balance,360);assert.equal(final.project,540);assert.equal(budgetSummary(s,month,end+86400000).balance,360)});
 test('running pause after shift end remains provisional and settles when stopped',()=>{const s=cycle(initial(),day,day),end=timeAt(day,'17:00'),a=toggle(s,end-120000);assert.equal(budgetSummary(a,month,end).open,true);assert.equal(budgetSummary(a,month,end).balance,0);const b=toggle(a,end+60000);assert.equal(budgetSummary(b,month,end+60000).open,false);assert.equal(budgetSummary(b,month,end+60000).balance,1620)});
 test('unplanned logged day remains provisional until date changes',()=>{const s={...initial(),logs:[{id:'x',day,start:t-300000,end:t}]};assert.equal(budgetSummary(s,month,t).open,true);assert.equal(budgetSummary(s,month,t).balance,0);assert.equal(budgetSummary(s,month,t+86400000).balance,1500)});
 
