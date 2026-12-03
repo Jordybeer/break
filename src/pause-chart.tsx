@@ -42,10 +42,11 @@ function ChartContainer({config,children}:{
  </div>;
 }
 
-export default function PauseChart({data,selected,onSelect}:{
+export default function PauseChart({data,selected,onSelect,limit=LIMIT}:{
  data:ChartDay[];
  selected:string|null;
  onSelect:(day:string)=>void;
+ limit?:number|null;
 }){
  const chartMax=Math.ceil(Math.max(40*60,...data.map(({seconds})=>seconds))/600)*600;
  const selectedEntry=data.find(({day})=>day===selected);
@@ -56,8 +57,8 @@ export default function PauseChart({data,selected,onSelect}:{
     tick={{fill:'var(--muted)',fontSize:12}} tickLine={false} tickMargin={6} height={23} interval={0}
     axisLine={{stroke:'var(--line)'}}/>
    <YAxis type="number" domain={[0,chartMax]} hide/>
-   <ReferenceLine y={LIMIT} stroke="var(--control-border)" strokeDasharray="3 3"
-    label={{value:LIMIT/60+' min',position:'insideTopRight',fill:'var(--muted)',fontSize:11}}/>
+   {limit!==null&&<ReferenceLine y={limit} stroke="var(--control-border)" strokeDasharray="3 3"
+    label={{value:limit/60+' min',position:'insideTopRight',fill:'var(--muted)',fontSize:11}}/>}
    <Bar dataKey="seconds" isAnimationActive={false} background={{fill:'transparent'}}
     onClick={(_entry,index)=>{const entry=data[index];if(entry)onSelect(entry.day)}}
     shape={({x,y,width,height,originalDataIndex})=>{

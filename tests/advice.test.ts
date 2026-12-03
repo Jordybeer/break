@@ -18,12 +18,12 @@ test('location preference requires sufficient data and ignores leave days',()=>{
 const earlyShift = setLunch(setShiftEnd({
  ...base,
  days:{[day]:{s:1,shift:'early'}},
- logs:[
-  {id:'first',day,start:at('08:31'),end:at('08:41')},
-  {id:'second',day,start:at('08:49'),end:at('08:54')},
-  {id:'last',day,start:at('09:30'),end:at('09:38')},
- ],
+ logs:[{id:'last',day,start:at('09:30'),end:at('09:38')}],
 },day,'12:30'),day,'12:00');
+
+test('an optional duration split respects the seven minutes left on a half day',()=>{
+ assert.deepEqual(pauseAdvice(earlyShift,at('10:45'))?.parts,[7]);
+});
 
 test('prefer a full break ending at least 45 minutes before lunch when the usual interval allows it',()=>{
  assert.deepEqual(nextPause(earlyShift,at('10:45')),{
@@ -38,10 +38,7 @@ test('keep the usual suggestion after the preferred pre-lunch start times pass',
 });
 
 test('keep the usual suggestion when no full break fits 45 minutes before lunch',()=>{
- const later={...earlyShift,logs:[
-  ...earlyShift.logs.slice(0,-1),
-  {id:'last',day,start:at('09:40'),end:at('09:48')},
- ]};
+ const later={...earlyShift,logs:[{id:'last',day,start:at('09:40'),end:at('09:48')}]};
  assert.deepEqual(nextPause(later,at('10:45')),{
   day,anchor:at('09:48'),start:at('11:10'),end:at('11:23'),duration:7,
  });

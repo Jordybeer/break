@@ -1,4 +1,4 @@
-import {LIMIT,SESSION,datekey,sum,workdayStatus,isPaidFree,isZotteSunday,lunchTimes,effectiveShiftTimes,timeAt,notificationPrefs,type State} from './model';
+import {effectiveDayLimit,SESSION,datekey,sum,workdayStatus,isPaidFree,isZotteSunday,lunchTimes,effectiveShiftTimes,timeAt,notificationPrefs,type State} from './model';
 
 /** Completed recorded days only. No inference of lunch or continuous working time.
  * Context-specific learning requires at least 3 days and 5 usable sessions.
@@ -41,7 +41,7 @@ export type PauseTrend=ReturnType<typeof pauseTrend>;
 export function pauseAdvice(s:State,now:number,trend?:PauseTrend){
  const day=datekey(new Date(now)),w=workdayStatus(s,now);
  if(s.active||s.absences?.[day]||w.phase!=='working'||w.remaining===null)return null;
- const budget=Math.floor(Math.max(0,LIMIT-sum(s,day,now))/60);
+ const budget=Math.floor(Math.max(0,effectiveDayLimit(s,day)-sum(s,day,now))/60);
  const minutesLeft=Math.floor(w.remaining/60);
  if(budget<2||minutesLeft<10)return null;
  const capacity=Math.max(1,Math.min(5,Math.floor(minutesLeft/30)));
@@ -85,7 +85,7 @@ export function gapPreference(s:State,day:string){
 export function nextPause(s:State,now:number,trend?:PauseTrend){
  const day=datekey(new Date(now)),w=workdayStatus(s,now),lunch=lunchTimes(s,day),shift=effectiveShiftTimes(s,day);
  if(s.active||w.phase!=='working'||!lunch||!shift)return null;
- const remaining=Math.floor((LIMIT-sum(s,day,now))/60);if(remaining<2)return null;
+ const remaining=Math.floor((effectiveDayLimit(s,day)-sum(s,day,now))/60);if(remaining<2)return null;
  const last=s.logs.filter(l=>l.day===day&&l.end<=now).sort((a,b)=>b.end-a.end)[0];
  const preference=trend??pauseTrend(s,day),duration=Math.min(10,remaining,Math.max(3,Math.round(preference.preference)));
  const gap=gapPreference(s,day)+(last?Math.max(-10,Math.min(10,((last.end-last.start)/MIN-7)*2)):0);
