@@ -4,7 +4,7 @@ export type DayState = 1 | 2;
 export type Absence = 'leave' | 'holiday';
 export type Shift = 'day' | 'early' | 'late' | 'zotte';
 export type Log = {id:string;day:string;start:number;end:number};
-export type Active = {day:string;start:number};
+export type Active = {day:string;start:number;targetSeconds?:number};
 export const ALERT_LEADS=[300,180,120,90,60,30] as const;
 export const SHIFT_LEADS=[0,5,15,30,60] as const;
 export type NotificationPrefs={leads:number[];session:boolean;budget:boolean;shiftLead:number;smart?:boolean};
@@ -27,7 +27,7 @@ export function parseState(raw:string|null):State {
  if(s.smartNotice!==undefined&&(!s.smartNotice||!validDateKey(s.smartNotice.day)||!Number.isFinite(s.smartNotice.anchor)||!Number.isFinite(s.smartNotice.at)))throw Error('Ongeldige pauzemelding');
  if(s.shiftNoticeDay!==undefined&&!validDateKey(s.shiftNoticeDay))throw Error('Ongeldige shiftmelding');
  const valid=(x:unknown):x is Active=>!!x&&typeof x==='object'&&typeof (x as Active).day==='string'&&Number.isFinite((x as Active).start);
- if(s.active!==null&&!valid(s.active))throw Error('Ongeldige actieve pauze');
+ if(s.active!==null&&(!valid(s.active)||(s.active.targetSeconds!==undefined&&!validPauseTarget(s.active.targetSeconds))))throw Error('Ongeldige actieve pauze');
  if(s.logs.some(x=>!valid(x)||typeof x.id!=='string'||!Number.isFinite(x.end)||x.end<x.start))throw Error('Ongeldige historiek');
  return s;
 }
@@ -61,7 +61,15 @@ export function stats(s:State,d:Date,now:number){
  const balance=past.reduce((a,k)=>a+effectiveDayLimit(s,k),0)-total;
  return {days,past,future,total,avg:past.length?total/past.length:0,balance};
 }
-export function toggle(s:State,now:number):State {if(s.active)return {...s,logs:[...s.logs,{id:crypto.randomUUID?.()??String(now),day:s.active.day,start:s.active.start,end:Math.max(now,s.active.start)}],active:null};return {...s,active:{day:datekey(new Date(now)),start:now},alerts:[]}}
+function validPauseTarget(value:unknown):value is number{
+ return typeof value==='number'&&value>=120&&value<=SESSION&&Number.isInteger(value/60);
+}
+export function toggle(s:State,now:number,targetSeconds?:number):State{
+ if(s.active)return {...s,logs:[...s.logs,{id:crypto.randomUUID?.()??String(now),day:s.active.day,start:s.active.start,end:Math.max(now,s.active.start)}],active:null};
+ const active:Active={day:datekey(new Date(now)),start:now};
+ if(validPauseTarget(targetSeconds))active.targetSeconds=targetSeconds;
+ return {...s,active,alerts:[]};
+}
 export function cycle(s:State,k:string,_w:string):State{if(effectiveAbsence(s,k)||isPaidFree(s,k)||isZotteSunday(s,k))return s;const days={...s.days},shift=weekPreset(s,k);if(isDormantSaturday(s,k)){days[k]={s:days[k].s,shift,zotteOnly:false};return {...s,days}}const n=((days[k]?.s||0)+1)%3;if(n===0)delete days[k];else days[k]={...days[k],s:n as DayState,shift,...(dateOf(k).getDay()===6?{zotteOnly:days[k]?.zotteOnly??(shift==='zotte')}:{})};return {...s,days}}
 export function bulk(s:State,keys:string[],_w:string):State{
  keys=keys.filter(k=>!effectiveAbsence(s,k)&&!isPaidFree(s,k)&&!isZotteSunday(s,k));
@@ -119,8 +127,10 @@ export function timerStatus(s:State,now:number){
  const used=sum(s,day,now),e=elapsed(s,now),remaining=limit-used;
  const allowance=s.active?Math.max(0,Math.min(SESSION,limit-sum(s,day,now,false))):limit;
  const left=Math.min(SESSION-e,remaining),urgent=!!s.active&&left<=90,over=!!s.active?left<=0:remaining<0;
- const progress=Math.max(0,Math.min(1,s.active?(allowance?e/allowance:1):remaining/limit));
- return {remaining,e,left,urgent,over,progress,allowance,displayLeft:Math.ceil(Math.max(0,left))};
+ const target=s.active?.targetSeconds,scale=target??allowance;
+ const targetLeft=target===undefined?null:target-e;
+ const progress=Math.max(0,Math.min(1,s.active?(scale?e/scale:1):remaining/limit));
+ return {remaining,e,left,urgent,over,progress,allowance,targetLeft,displayLeft:Math.ceil(Math.max(0,left))};
 }
 
 /** Local shift boundaries; no invented shift on an unplanned day. */

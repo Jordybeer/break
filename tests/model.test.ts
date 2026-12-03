@@ -214,3 +214,30 @@ test('a later finish applies on the selected workday and resets to planned hours
  assert.equal(budgetSummary(updated,month,timeAt(day,'23:30')).open,false);
  assert.equal(hasEndOverride(setShiftEnd(updated,day,'16:30'),day),false);
 });
+
+test('an accepted eight-minute target survives reload and fills the ring before the hard limit',()=>{
+ const started=toggle(initial(),t,480);
+ const restored=parseState(JSON.stringify(started));
+ assert.equal(restored.active?.targetSeconds,480);
+ for(const [elapsedSeconds,left] of [[317,163],[413,67],[480,0],[501,-21]]){
+  const status=timerStatus(restored,t+elapsedSeconds*1000);
+  assert.equal(status.e,elapsedSeconds);
+  assert.equal(status.targetLeft,left);
+  assert.equal(status.progress,Math.min(1,elapsedSeconds/480));
+  assert.equal(status.left,600-elapsedSeconds);
+  assert.equal(status.over,false);
+ }
+ const stopped=toggle(restored,t+501000);
+ assert.equal(stopped.active,null);
+ assert.equal(stopped.logs[0].end-stopped.logs[0].start,501000);
+ assert.equal('targetSeconds' in stopped.logs[0],false);
+});
+
+test('a free start keeps the usual limit scale and a saved target does not change hard alerts',()=>{
+ const free=toggle(initial(),t);
+ const active=toggle(initial(),t,480);
+ assert.equal(timerStatus(free,t+413000).targetLeft,null);
+ assert.equal(timerStatus(free,t+413000).progress,413/600);
+ assert.equal(timerStatus(active,t+600000).over,true);
+ assert.deepEqual(dueAlerts(active,t+600000),dueAlerts(free,t+600000));
+});

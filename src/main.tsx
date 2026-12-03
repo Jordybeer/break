@@ -59,9 +59,10 @@ function LunchToday({day,times,shiftEnd,mutate,onEdit}:{day:string;times:ReturnT
   </div>}
  </div>
 }
+const shortDuration=(seconds:number)=>fmt(seconds).replace(/^0(?=\d:)/,'');
 function Today({s,now,onEdit,onPlan,onHistory,onLunch,onPause,alert,mutate}:{s:State;now:number;onEdit:()=>void;onPlan:()=>void;onHistory:()=>void;onLunch:()=>void;onPause:()=>void;alert:string;mutate:Mutate}){
  const k=datekey(new Date(now)),a=s.active,logCount=s.logs.filter(x=>x.day===k).length,status=timerStatus(s,now),w=workdayStatus(s,now);
- const {remaining:r,e}=status;
+ const {remaining:r,e,targetLeft}=status;
  const trend=useMemo(()=>pauseTrend(s,k),[s,k]),suggestion=useMemo(()=>nextPause(s,now,trend),[s,Math.floor(now/60000),trend]);
  const advice=suggestion&&now>suggestion.end?nextPause(s,now,trend):suggestion;
  const shift=effectiveShiftTimes(s,k),lunch=lunchTimes(s,k);
@@ -69,11 +70,19 @@ function Today({s,now,onEdit,onPlan,onHistory,onLunch,onPause,alert,mutate}:{s:S
  const [expanded,setExpanded]=useState(()=>{try{return localStorage.getItem('break-today-expanded')==='true'}catch{return false}});
  const toggleDetails=()=>{const next=!expanded;setExpanded(next);try{localStorage.setItem('break-today-expanded',String(next))}catch{}if(!next&&window.scrollY>0)window.scrollTo({top:0,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})};
  const done=!a&&w.phase==='done';
- const caption=a
-  ?status.over?(status.remaining<=0?'Pauzetijd voor vandaag op':'10 minuten bereikt'):status.urgent?'Nog '+fmt(status.displayLeft).replace(/^0(?=\d:)/,''):'In pauze'
-  :r<0?'Te veel gepauzeerd':done?'Werkdag klaar · pauzetijd over':'Pauzetijd over';
+ const limitReached=status.remaining<=0?'Pauzetijd voor vandaag op':'10 minuten bereikt';
+ const targetReached=targetLeft!==null&&targetLeft<=0;
+ let caption=r<0?'Te veel gepauzeerd':done?'Werkdag klaar · pauzetijd over':'Pauzetijd over';
+ if(a&&targetLeft!==null){
+  const extra=Math.floor(-targetLeft);
+  caption=targetReached?'Pauzedoel voorbij'+(extra>0?' · +'+shortDuration(extra):''):`Nog ${shortDuration(Math.ceil(targetLeft))} tot je pauzedoel`;
+ }else if(a){
+  caption=status.over?limitReached:status.urgent?'Nog '+shortDuration(status.displayLeft):'In pauze';
+ }
  let hint='';
- if(!a&&advice){
+ if(targetLeft!==null&&status.urgent&&(targetReached||status.left<targetLeft)){
+  hint=status.over?limitReached:`Nog ${shortDuration(status.displayLeft)} tot je pauzelimiet`;
+ }else if(!a&&advice){
   const duration=advice.duration+' min';
   if(now>=advice.start)hint=`Nu past een pauze van ${duration}`;
   else if(advice.start===advice.end)hint=`Om ${shortClock(advice.start)} past een pauze van ${duration}`;
@@ -83,16 +92,17 @@ function Today({s,now,onEdit,onPlan,onHistory,onLunch,onPause,alert,mutate}:{s:S
  }else if(!a&&w.phase==='working'){
   hint=lunch?`Nog ${workMinutes(w.remaining??0,true)} werken`:'Vul je lunchtijd in';
  }
- const warmth=Math.round(100*(a?status.progress:Math.max(0,1-status.progress*3)));
- const ringColor=status.over?'var(--warn)':`color-mix(in srgb, var(--accent-text) ${100-warmth}%, var(${a?'--timer-amber':'--urgent'}) ${warmth}%)`;
+ const warmth=100*(a?status.progress:Math.max(0,1-status.progress*3));
+ const ringColor=status.over?'var(--warn)':`color-mix(in ${a?'oklch':'srgb'}, var(--accent-text) ${100-warmth}%, var(${a?'--timer-amber':'--urgent'}) ${warmth}%)`;
  return <div className={'today-layout '+(done?'workday-finished ':'')+(!expanded?'today-focus':'')}>
  <section className="compact-hero" aria-label={a?'Pauze bezig':'Pauzetijd vandaag'}>
   <div className="ring">
    <svg viewBox="0 0 224 224" aria-hidden="true"><circle className="track" cx="112" cy="112" r="102"/><circle className="progress" style={{stroke:ringColor}} cx="112" cy="112" r="102" strokeDasharray="640.89" strokeDashoffset={640.89*(1-status.progress)}/></svg>
    <div className="inside"><span className="number"><TimeDigits key={a?'active':'budget'} seconds={a?e:r<0?Math.abs(r):Math.ceil(r)} plus={!a&&r<0} animate={!!a&&!document.hidden}/></span></div>
   </div>
-  <p className={'timer-caption '+(status.over?'warn':status.urgent?'urgent-text':'muted')}>{caption}{a&&a.day!==k?' · gestart '+dateOf(a.day).toLocaleDateString('nl-BE',{day:'numeric',month:'short'}):''}</p>
+  <p className={'timer-caption '+(status.over?'warn':(status.urgent||targetReached)?'urgent-text':'muted')}>{caption}{a&&a.day!==k?' · gestart '+dateOf(a.day).toLocaleDateString('nl-BE',{day:'numeric',month:'short'}):''}</p>
   <span className="sr-only" role="status">{a?alert:''}</span>
+  <span className="sr-only" role="status">{targetReached?'Pauzedoel voorbij':''}</span>
  </section>
  <div className="today-pause-action">
   <motion.button type="button" whileTap={{scale:.98}} className={'primary today-pause-button'+(a?' running':done?' finished':'')} onClick={onPause}>
@@ -501,7 +511,9 @@ function App(){
     warning=pauseStartWarning(state,at);
     if(warning)return state;
    }
-   const next=toggle(state,at);
+   const advice=expected?null:nextPause(state,at);
+  const targetSeconds=advice&&at>=advice.start&&at<=advice.end?advice.duration*60:undefined;
+  const next=toggle(state,at,targetSeconds);
    if(expected)completed=next.logs.at(-1);
    return next;
   });

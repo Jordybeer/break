@@ -288,7 +288,7 @@ main.today-page{--today-gap:8px;padding-top:calc(7px + env(safe-area-inset-top))
 :root{--timer-amber:#a76100}
 @media(prefers-color-scheme:dark){:root{--timer-amber:#ffc46b}}
 .today-layout .ring .track{stroke-width:5}
-.today-layout .ring .progress{stroke-width:9;transition:stroke-dashoffset .35s,stroke .35s linear}
+.today-layout .ring .progress{stroke-width:9;transition:stroke-dashoffset .5s linear,stroke .5s linear}
 .today-layout .timer-caption{font-weight:550;margin-top:5px}
 .today-layout .hero-hint{font-size:inherit;font-weight:400;line-height:inherit;min-height:0;margin:0;text-align:center}
 
