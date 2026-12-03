@@ -262,3 +262,21 @@ main.today-page{--today-gap:8px;padding-top:calc(7px + env(safe-area-inset-top))
 
 .active-day-budget{text-align:center}
 .today-history h2.history-title{margin:0}
+
+/* Today: one dominant timer, quieter supporting information. */
+.today-layout .compact-hero .ring{width:clamp(150px,24dvh,184px)}
+.today-layout .ring .progress{transition:stroke-dashoffset .35s,stroke .35s linear}
+.today-layout .timer-caption{font-weight:550;margin-top:5px}
+.today-layout .hero-hint,.today-layout .active-day-budget{font-size:13px;font-weight:400;line-height:1.35;margin:5px 0 0}
+.today-layout .work-grid{border:0;padding:5px 0;gap:12px}
+.today-layout .work-cell:first-child{border:0}
+.today-layout .work-cell .muted{font-size:12px}
+.today-layout .work-cell strong{font-size:18px;font-weight:550;letter-spacing:-.3px}
+.today-layout .compact-metrics{background:transparent;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:8px 0;min-height:44px;grid-template-columns:1fr 1fr 14px;gap:5px}
+.today-layout .compact-metrics .muted{font-size:12px;line-height:1.4}
+.today-layout .compact-metrics strong{display:inline;font-size:13px;font-weight:600;letter-spacing:0;margin:0 0 0 3px;color:var(--ink)}
+.today-layout .compact-metrics strong.warn{color:var(--warn)}
+.today-layout .shift-summary-action{color:var(--muted);font-weight:500}
+.today-layout .history-heading .add-log{font-weight:500}
+@media(max-width:350px){.today-layout .compact-metrics strong{display:block;margin-left:0}}
+@media(prefers-reduced-motion:reduce){.today-layout .ring .progress{transition:none!important}}
