@@ -293,8 +293,13 @@ main.today-page{display:flex;flex-direction:column;min-height:100dvh;width:100%}
 .today-hint{min-height:2.7em;margin-top:8px;font-size:.875rem;line-height:1.35}
 .today-layout .compact-hero .ring{flex-shrink:0;transition:width var(--focus-motion)}
 .today-layout .compact-hero .number{transition:font-size var(--focus-motion)}
-.today-layout.today-focus .compact-hero .ring{width:clamp(170px,min(78vw,42dvh),300px)}
-.today-layout.today-focus .compact-hero .number{font-size:clamp(46px,min(17vw,9dvh),76px)}
+/* Leave space for the heading, timer status, action and disclosure on short viewports. */
+.today-layout.today-focus{
+ --timer-room:calc(100dvh - var(--chrome-height,calc(52px + env(safe-area-inset-bottom,0px))) - env(safe-area-inset-top,0px) - 17.25rem);
+ --timer-size:clamp(120px,min(78vw,42dvh,var(--timer-room)),300px)
+}
+.today-layout.today-focus .compact-hero .ring{width:var(--timer-size)}
+.today-layout.today-focus .compact-hero .number{font-size:clamp(34px,min(17vw,9dvh,calc(var(--timer-size)*.255)),76px)}
 .today-disclosure{display:inline-flex;align-items:center;gap:4px;min-height:44px;padding:4px 10px;margin:2px auto 0;color:var(--muted);font-size:.875rem;border-radius:10px}
 .today-disclosure svg{width:18px;height:18px;flex-shrink:0;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;transform:rotate(180deg);transition:transform var(--focus-motion)}
 .today-focus .today-disclosure svg{transform:rotate(0)}
@@ -308,4 +313,3 @@ main.today-page{display:flex;flex-direction:column;min-height:100dvh;width:100%}
  .today-layout .lunch-adjustment{grid-template-columns:repeat(3,minmax(0,1fr))}
  .today-layout .lunch-custom{grid-column:1/-1;justify-self:start}
 }
-@media(max-height:520px){.today-layout.today-focus .compact-hero .ring{width:clamp(120px,32dvh,180px)}.today-layout.today-focus .compact-hero .number{font-size:40px}}
