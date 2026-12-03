@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {initial, setLunch, setShiftEnd, type State} from '../src/model';
+import {pushCandidates, materializePushJobs} from '../src/push-schedule';
+import {PushApiError,PushDevice,PUSH_DEVICE_KEY,type PushPermits} from '../src/push-device';
+
+const day = '2026-12-01';
+const at = (clock: string) => new Date(`${day}T${clock}:00`).getTime();
+const planned = setLunch(setShiftEnd({
+ ...initial(), days:{[day]:{s:1,shift:'early'}},
+ logs:[{id:'last',day,start:at('09:30'),end:at('09:38')}],
+},day,'12:30'),day,'12:00');
+
+function withShiftReminder(s:State){
+ return {...s,notificationPrefs:{leads:[90,30],session:true,budget:true,shiftLead:15}};
+}
+
+function ids(){
+ let i=0;
+ return () => `7cf470e0-488c-4ee9-b541-${String(++i).padStart(12,'0')}`;
+}
+
+test('plan one valid pause and shift reminder without exposing model keys or records',()=>{
+ const s=withShiftReminder(planned), now=at('10:45');
+ const jobs=materializePushJobs(pushCandidates(s,now),{},now,ids()).jobs;
+ assert.deepEqual(jobs.map(({kind,dueAt,expiresAt})=>({kind,dueAt,expiresAt})),[
+  {kind:'pause',dueAt:at('11:00'),expiresAt:at('11:02')},
+  {kind:'shift',dueAt:at('12:15'),expiresAt:at('12:20')},
+ ]);
+ assert.deepEqual(Object.keys(jobs[0]),['id','kind','dueAt','expiresAt','title','body']);
+ assert.equal(jobs[0].title,'Goed moment voor een pauze');
+ assert.match(jobs[0].body,/7 min/);
+});
+
+test('use the same random ID after reopen and keep a live submitted job until expiry',()=>{
+ const now=at('10:45'), next=at('11:01'), makeId=ids();
+ const first=materializePushJobs(pushCandidates(planned,now),{},now,makeId);
+ const reopened=materializePushJobs(pushCandidates(planned,next),first.keys,next,makeId);
+ assert.deepEqual(reopened.jobs,first.jobs);
+ assert.deepEqual(materializePushJobs(pushCandidates(planned,next),{},next,makeId).jobs,[]);
+ assert.ok(!materializePushJobs(pushCandidates(planned,at('11:05')),first.keys,at('11:05'),makeId).jobs.length);
+});
+
+test('changes replace or cancel previous jobs and no older lead warning survives the hard limit',()=>{
+ const state=withShiftReminder(planned), now=at('10:45'), makeId=ids();
+ const original=materializePushJobs(pushCandidates(state,now),{},now,makeId);
+ const later=setShiftEnd(state,day,'13:30');
+ const changed=materializePushJobs(pushCandidates(later,now),original.keys,now,makeId);
+ assert.equal(changed.jobs.find(j=>j.kind==='shift')?.dueAt,at('13:15'));
+ const active={...state,active:{day,start:now,targetSeconds:360}};
+ const timer=materializePushJobs(pushCandidates(active,now),changed.keys,now,makeId);
+ assert.deepEqual(timer.jobs.map(j=>[j.kind,j.dueAt-now,j.expiresAt-j.dueAt]),[
+  ['timer',330000,30000],['timer',390000,30000],['timer',420000,30000],['timer',600000,30000],
+ ]);
+ assert.match(timer.jobs[2].title,/15 minuten/);
+ const soon=now+390000;
+ const late=materializePushJobs(pushCandidates(active,soon),timer.keys,soon,makeId);
+ assert.ok(late.jobs.every(j=>j.dueAt>=soon));
+ const stopped={...state,active:null,notificationPrefs:{...state.notificationPrefs,smart:false,shiftLead:0}};
+ assert.deepEqual(materializePushJobs(pushCandidates(stopped,soon),timer.keys,soon,makeId).jobs,[]);
+});
+
+function fakeDevice(){
+ let time=at('10:45'), offline=false, missing=false, subscribed=true, permits:PushPermits={};
+ const requests:{body:Record<string,unknown>;credential?:string}[]=[];
+ const storage=new Map<string,string>();
+ const endpoint='https://example.com/push/subscription';
+ const subscription={
+  endpoint,toJSON:()=>({endpoint,expirationTime:42,keys:{p256dh:'client-key',auth:'client-auth'}}),
+  unsubscribe:async()=>{subscribed=false;return true},
+ };
+ const env={
+  storage:{getItem:(key:string)=>storage.get(key)??null,setItem:(key:string,value:string)=>{storage.set(key,value)}},
+  lock:async <T>(operation:()=>Promise<T>)=>operation(),
+  permit:async(value:PushPermits)=>{permits=value},
+  now:()=>time,randomId:ids(),
+  subscription:async()=>subscribed?subscription:null,
+  request:async(body:Record<string,unknown>,credential?:string)=>{
+   requests.push({body,credential});
+   if(offline)throw new PushApiError(503);
+   if(missing&&['sync','test'].includes(String(body.action)))throw new PushApiError(410);
+   return {ok:true,credential:'opaque-device-credential'};
+  },
+ };
+ return {
+  device:new PushDevice(env),reopen:()=>new PushDevice(env),subscription,requests,storage,
+  permits:()=>permits,time:()=>time,advance:(ms:number)=>{time+=ms},
+  offline:(value:boolean)=>{offline=value},removeOnServer:()=>{missing=true},
+  unsubscribeLocally:()=>{subscribed=false},
+ };
+}
+
+test('enroll explicitly, use an authenticated replacement with only the push fields, and reopen safely',async()=>{
+ const f=fakeDevice(), {device,requests,subscription}=f;
+ assert.equal(await device.reconcile(()=>planned),'off');
+ assert.equal(requests.length,0);
+ assert.equal(device.snapshot(),null);
+ await device.enable(Promise.resolve(subscription));
+ assert.deepEqual(requests[0],{body:{
+  action:'subscribe',subscription:{endpoint:subscription.endpoint,keys:{p256dh:'client-key',auth:'client-auth'}},
+ },credential:undefined});
+ await device.reconcile(()=>planned);
+ const saved=f.reopen();
+ assert.equal(saved.snapshot()?.status,'active');
+ await saved.reconcile(()=>planned,{check:true});
+ const push=requests[1].body, recheck=requests[2].body;
+ assert.equal(requests[1].credential,'opaque-device-credential');
+ assert.deepEqual(recheck.jobs,push.jobs);
+ assert.ok(Number(recheck.revision)>Number(push.revision));
+ assert.ok(f.storage.has(PUSH_DEVICE_KEY));
+ await saved.test();
+ const id=String(requests.at(-1)?.body.id);
+ assert.deepEqual(f.permits()[id],{expiresAt:f.time()+75000,test:true});
+ f.advance(76_000);
+ await saved.reconcile(()=>planned);
+ assert.ok(!(id in f.permits()));
+});
+
+test('stop removes timer permits immediately, then retries syncing even after an uncertain response',async()=>{
+ const f=fakeDevice(), {device,requests,subscription}=f;
+ await device.enable(Promise.resolve(subscription));
+ const state={...planned,active:{day,start:f.time()}};
+ await device.reconcile(()=>state);
+ const scheduled=requests.at(-1)?.body.jobs;
+ assert.ok(Object.keys(f.permits()).length>0);
+
+ f.offline(true);
+ assert.equal(await device.reconcile(initial),'pending');
+ assert.deepEqual(f.permits(),{});
+ assert.deepEqual(requests.at(-1)?.body.jobs,[]);
+ f.offline(false);
+ assert.equal(await device.reconcile(()=>state),'pending');
+ f.advance(5_000);
+ assert.equal(await device.reconcile(()=>state),'ready');
+ assert.deepEqual(requests.at(-1)?.body.jobs,scheduled);
+});
+
+test('opt-out clears worker permissions and the browser immediately, retries server deletion after reopen, and keeps local banners off',async()=>{
+ const f=fakeDevice(), {device,requests,subscription}=f;
+ await device.enable(Promise.resolve(subscription));
+ await device.reconcile(()=>planned);
+ f.offline(true);
+ await device.disable();
+ assert.deepEqual(f.permits(),{});
+ assert.equal(await f.reopen().reconcile(()=>planned),'off');
+ assert.equal(f.reopen().snapshot()?.status,'remove');
+ f.offline(false);
+ await f.reopen().reconcile(()=>planned,{force:true});
+ assert.equal(requests.at(-1)?.body.action,'unsubscribe');
+ assert.deepEqual(f.reopen().snapshot(),{status:'off'});
+});
+
+test('server expiry and a missing browser subscription both require a fresh opt-in',async()=>{
+ for(const revoke of ['server','browser']){
+  const f=fakeDevice();
+  await f.device.enable(Promise.resolve(f.subscription));
+  await f.device.reconcile(()=>planned);
+  if(revoke==='server')f.removeOnServer();else f.unsubscribeLocally();
+  assert.equal(await f.device.reconcile(()=>planned,{check:true}),'invalid');
+  assert.deepEqual(f.device.snapshot(),{status:'off'});
+  assert.deepEqual(f.permits(),{});
+  assert.equal(f.requests.at(-1)?.body.action,'unsubscribe');
+ }
+});

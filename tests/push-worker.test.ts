@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+
+const source=readFileSync(new URL('../scripts/sw-template.js',import.meta.url),'utf8');
+const id='7cf470e0-488c-4ee9-b541-123456789012', origin='https://example.com';
+const allowed='/.break-push/allowed';
+const now=Number(new Date('2026-12-01T11:00:00Z'));
+
+function worker(){
+ const store=new Map<string,Response>();
+ const notifications:unknown[]=[];
+ let listeners:Record<string,(event:any)=>void>;
+ const match=async(key:string|Request)=>store.get(typeof key==='string'?new URL(key,origin).href:key.url)?.clone();
+ function start(){
+  listeners={};
+  vm.runInNewContext(source,{
+   __CACHE__:'reported-shell',__ASSETS__:[],Response,URL,Request,
+   Date:class extends Date{static now(){return now}},
+   caches:{
+    open:async()=>({
+     match,put:async (key:string,value:Response)=>{store.set(new URL(key,origin).href,value.clone())},
+     keys:async()=>[...store.keys()].map(url=>new Request(url)),
+     delete:async (key:string|Request)=>store.delete(typeof key==='string'?new URL(key,origin).href:key.url),
+    }),
+   },
+   self:{
+    location:{origin},
+    addEventListener:(name:string,handler:(event:any)=>void)=>{listeners[name]=handler},
+    registration:{showNotification:async (title:string,options:unknown)=>{notifications.push({title,options})}},
+   },
+  });
+ }
+ start();
+ return {
+  start,notifications,
+  permit:(value:Record<string,unknown>)=>store.set(new URL(allowed,origin).href,new Response(JSON.stringify(value))),
+  push:(payload:unknown)=>new Promise<void>((resolve,reject)=>listeners.push({
+   data:{json:()=>payload},waitUntil:(task:Promise<void>)=>task.then(resolve,reject),
+  })),
+  check:()=>new Promise(resolve=>listeners.message({data:'BREAK_PUSH_CHECK',ports:[{postMessage:resolve}]})),
+ };
+}
+
+test('push worker recognises one authorised message, including across worker restarts',async()=>{
+ const sw=worker(), payload={id,title:'Goed moment voor een pauze',body:'Nu past een pauze van 8 min.',expiresAt:now+30_000};
+ assert.equal(await sw.check(),'BREAK_PUSH_READY');
+ sw.permit({[id]:{expiresAt:payload.expiresAt,title:payload.title,body:payload.body}});
+ await Promise.all([sw.push(payload),sw.push(payload)]);
+ sw.start();
+ await sw.push(payload);
+ assert.equal(sw.notifications.length,1);
+ assert.match(JSON.stringify(sw.notifications[0]),/Goed moment voor een pauze/);
+});
+
+test('drop expired, malformed, rescheduled and offline-canceled messages',async()=>{
+ const sw=worker(), payload={id,title:'Goed moment voor een pauze',body:'Nu past een pauze van 8 min.',expiresAt:now+30_000};
+ sw.permit({[id]:{expiresAt:now+60_000}});
+ await sw.push(payload);
+ await sw.push({...payload,expiresAt:now-1});
+ await sw.push({...payload,body:'a'.repeat(300)});
+ sw.permit({[id]:{expiresAt:payload.expiresAt,title:payload.title,body:'Nu past een pauze van 6 min.'}});
+ await sw.push(payload);
+ sw.permit({});
+ await sw.push(payload);
+ assert.deepEqual(sw.notifications,[]);
+});
+
+test('permit exactly the requested short-lived test ID',async()=>{
+ const sw=worker(), payload={id,title:'Meldingen werken',body:'Dit is een testmelding.',expiresAt:now+30_000};
+ sw.permit({[id]:{expiresAt:now+60_000,test:true}});
+ await sw.push({...payload,id:id.replace('9','7')});
+ await sw.push({...payload,expiresAt:now+120_000});
+ await sw.push(payload);
+ assert.equal(sw.notifications.length,1);
+});

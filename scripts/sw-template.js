@@ -7,3 +7,49 @@ self.addEventListener('fetch',event=>{const req=event.request,u=new URL(req.url)
 });
 self.addEventListener('message',e=>{if(e.data==='ACTIVATE_UPDATE')self.skipWaiting();});
 self.addEventListener('notificationclick',event=>{event.notification.close();event.waitUntil((async()=>{const clients=await self.clients.matchAll({type:'window',includeUncontrolled:true});const existing=clients.find(c=>new URL(c.url).origin===self.location.origin);if(existing){await existing.focus();return;}await self.clients.openWindow('/');})());});
+
+// Keep notification metadata separate from the versioned offline shell.
+const PUSH_CACHE='break-push-v1', PUSH_ALLOWLIST='/.break-push/allowed', PUSH_SEEN='/.break-push/seen/';
+let deliveries=Promise.resolve();
+
+self.addEventListener('message',event=>{
+ if(event.data==='BREAK_PUSH_CHECK')event.ports[0]?.postMessage('BREAK_PUSH_READY');
+});
+
+self.addEventListener('push',event=>{
+ const deliver=async()=>{
+  let message;
+  try{message=event.data?.json()}catch{return}
+  if(!message||typeof message.id!=='string'||!/^[\w-]{16,64}$/.test(message.id)
+     ||typeof message.title!=='string'||!message.title||message.title.length>80
+     ||typeof message.body!=='string'||message.body.length>220
+     ||!Number.isSafeInteger(message.expiresAt)||message.expiresAt<=Date.now())return;
+
+  const cache=await caches.open(PUSH_CACHE);
+  const allowed=await cache.match(PUSH_ALLOWLIST);
+  const permit=allowed&&(await allowed.json())[message.id];
+  if(!permit||permit.expiresAt<=Date.now()
+     ||(permit.test?message.expiresAt>permit.expiresAt
+        :message.expiresAt!==permit.expiresAt||message.title!==permit.title||message.body!==permit.body))return;
+  const seen=PUSH_SEEN+message.id;
+  if(await cache.match(seen)||message.expiresAt<=Date.now())return;
+
+  const expiration=String(message.expiresAt);
+  await cache.put(seen,new Response(expiration));
+  try{
+   await self.registration.showNotification(message.title,{
+    body:message.body,tag:'break-push-'+message.id,icon:'/icon-192.png',renotify:false,
+   });
+  }catch(error){
+   await cache.delete(seen);
+   throw error;
+  }
+  for(const key of await cache.keys()){
+   if(!new URL(key.url).pathname.startsWith(PUSH_SEEN))continue;
+   const entry=await cache.match(key);
+   if(entry&&Number(await entry.text())<=Date.now())await cache.delete(key);
+  }
+ };
+ deliveries=deliveries.catch(()=>{}).then(deliver);
+ event.waitUntil(deliveries);
+});
