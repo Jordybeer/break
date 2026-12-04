@@ -102,12 +102,25 @@ export function bulk(s:State,keys:string[],_w:string):State{
 }
 export function shiftWeek(s:State,w:string,_keys:string[],shift:Shift):State{const days={...s.days},weeks={...s.weeks};for(const k of wholeWeek(w)){weeks[monthRowKey(k)]=shift;if(days[k]){const old=days[k];days[k]={...old,shift,...(dateOf(k).getDay()===6?{zotteOnly:old.zotteOnly??(old.shift==='zotte')}:{})}}}return {...s,days,weeks}}
 export function compensate(balance:number,n:number,allowance=LIMIT){return allowance-Math.max(0,-balance)/Math.max(1,n)}
+export function pauseAlertTiming(s:State,now:number){
+ const active=s.active;
+ if(!active)return null;
+ const limit=effectiveDayLimit(s,active.day);
+ const budget=Math.max(0,limit-sum(s,active.day,now,false));
+ const hardDeadline=Math.min(SESSION,budget);
+ const beforeGoal=active.targetSeconds!==undefined&&active.targetSeconds<hardDeadline;
+ return {limit,budget,beforeGoal,deadline:Math.min(hardDeadline,active.targetSeconds??hardDeadline)};
+}
 export function dueAlerts(s:State,now:number){
- if(!s.active)return [];
- const day=s.active.day,e=elapsed(s,now),limit=effectiveDayLimit(s,day);
- const budget=Math.max(0,limit-sum(s,day,now,false)),deadline=Math.min(SESSION,budget),prefs=notificationPrefs(s);
+ const timing=pauseAlertTiming(s,now);
+ if(!timing)return [];
+ const {limit,budget,beforeGoal,deadline}=timing,e=elapsed(s,now),prefs=notificationPrefs(s);
  const desc=budget<SESSION?'je '+limit/60+' minuten voor vandaag op zijn':'je 10 minuten in pauze bent';
- const alerts:[string,number,string][]=[...prefs.leads].sort((a,b)=>b-a).filter(lead=>lead<deadline||lead===90||lead===30).map(lead=>[lead===90?'8.5':lead===30?'9.5':'lead-'+lead,Math.max(0,deadline-lead), 'Nog '+alertDuration(Math.ceil(Math.max(0,deadline-e)))+' voordat '+desc+'.']);
+ const remaining=alertDuration(Math.ceil(Math.max(0,deadline-e)));
+ const leadMessage='Nog '+remaining+(beforeGoal?' tot je pauzedoel.':' voordat '+desc+'.');
+ const alerts:[string,number,string][]=[...prefs.leads].sort((a,b)=>b-a).filter(lead=>lead<deadline||lead===90||lead===30).map(lead=>[
+  lead===90?'8.5':lead===30?'9.5':'lead-'+lead,Math.max(0,deadline-lead),leadMessage,
+ ]);
  if(prefs.session)alerts.push(['10',SESSION,'Je bent nu 10 minuten in pauze.']);
  if(prefs.budget)alerts.push(['budget',budget,'Je hebt vandaag '+limit/60+' minuten gepauzeerd.']);
  return alerts.filter(([id,limit])=>e>=limit&&!s.alerts.includes(id)).sort((a,b)=>a[1]-b[1]);
@@ -115,9 +128,10 @@ export function dueAlerts(s:State,now:number){
 function alertDuration(seconds:number){const m=Math.floor(seconds/60),r=seconds%60;return [m?m+' min':'',r?r+' sec':''].filter(Boolean).join(' ')||'0 sec'}
 /** Consume stale thresholds, but never deliver an expired advance warning. */
 export function currentPauseAlert(s:State,now:number,due:ReturnType<typeof dueAlerts>){
- const last=due.at(-1);return last&&(last[0]==='10'||last[0]==='budget'||timerStatus(s,now).left>0)?last:null;
+ const last=due.at(-1), timing=pauseAlertTiming(s,now);
+ return last&&(last[0]==='10'||last[0]==='budget'||(timing&&timing.deadline>elapsed(s,now)))?last:null;
 }
-export function alertTitle(id:string,limit=LIMIT){return id==='10'?'10 minuten gepauzeerd':id==='budget'?'Je '+limit/60+' minuten zijn op':'Bijna aan je pauzelimiet'}
+export function alertTitle(id:string,limit=LIMIT,beforeGoal=false){return id==='10'?'10 minuten gepauzeerd':id==='budget'?'Je '+limit/60+' minuten zijn op':beforeGoal?'Bijna aan je pauzedoel':'Bijna aan je pauzelimiet'}
 /** Best-effort once per day; no outdated reminders after the shift. */
 export function dueShiftReminder(s:State,now:number){
  const day=datekey(new Date(now)),lead=notificationPrefs(s).shiftLead,w=workdayStatus(s,now);

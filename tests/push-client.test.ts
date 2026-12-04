@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {initial, setLunch, setShiftEnd, type State} from '../src/model';
+import {initial, setLunch, setShiftEnd, toggle, type State} from '../src/model';
 import {pushCandidates, materializePushJobs} from '../src/push-schedule';
 import {PushApiError,PushDevice,PUSH_DEVICE_KEY,type PushPermits} from '../src/push-device';
 
@@ -50,7 +50,7 @@ test('changes replace or cancel previous jobs and no older lead warning survives
  const active={...state,active:{day,start:now,targetSeconds:360}};
  const timer=materializePushJobs(pushCandidates(active,now),changed.keys,now,makeId);
  assert.deepEqual(timer.jobs.map(j=>[j.kind,j.dueAt-now,j.expiresAt-j.dueAt]),[
-  ['timer',330000,30000],['timer',390000,30000],['timer',420000,30000],['timer',600000,30000],
+  ['timer',270000,30000],['timer',330000,30000],['timer',420000,30000],['timer',600000,30000],
  ]);
  assert.match(timer.jobs[2].title,/15 minuten/);
  const soon=now+390000;
@@ -58,6 +58,24 @@ test('changes replace or cancel previous jobs and no older lead warning survives
  assert.ok(late.jobs.every(j=>j.dueAt>=soon));
  const stopped={...state,active:null,notificationPrefs:{...state.notificationPrefs,smart:false,shiftLead:0}};
  assert.deepEqual(materializePushJobs(pushCandidates(stopped,soon),timer.keys,soon,makeId).jobs,[]);
+});
+
+test('schedule the selected lead before an accepted eight-minute goal and retain the hard limit alert',()=>{
+ const now=at('09:39');
+ const state={...initial(),notificationPrefs:{leads:[30],session:true,budget:false,shiftLead:0}};
+ const active=toggle(state,now,480);
+ const first=materializePushJobs(pushCandidates(active,now),{},now,ids());
+ assert.deepEqual(first.jobs.map(job=>[job.dueAt-now,job.expiresAt-now]),[[450000,480000],[600000,630000]]);
+ assert.equal(first.jobs[0].title,'Bijna aan je pauzedoel');
+ assert.equal(first.jobs[0].body,'Nog 30 sec tot je pauzedoel.');
+ assert.deepEqual(materializePushJobs(pushCandidates(active,now+455000),first.keys,now+455000,ids()).jobs,first.jobs);
+ assert.deepEqual(materializePushJobs(pushCandidates(active,now+480000),first.keys,now+480000,ids()).jobs,first.jobs.slice(1));
+ const manual=toggle(state,now);
+ assert.equal(pushCandidates(manual,now)[0].dueAt-now,570000);
+ // After a budget change the earlier hard limit still takes precedence.
+ const short=toggle({...planned,notificationPrefs:state.notificationPrefs},now,480);
+ assert.equal(pushCandidates(short,now)[0].dueAt-now,390000);
+ assert.equal(pushCandidates(short,now)[0].title,'Bijna aan je pauzelimiet');
 });
 
 function fakeDevice(){

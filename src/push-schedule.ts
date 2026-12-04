@@ -1,6 +1,6 @@
 import {
- SESSION, alertTitle, datekey, dueAlerts, effectiveDayLimit, effectiveShiftTimes,
- notificationPrefs, sum, timeAt, type State,
+ SESSION, alertTitle, datekey, dueAlerts, effectiveShiftTimes,
+ notificationPrefs, pauseAlertTiming, timeAt, type State,
 } from './model';
 import {nextPause} from './pause-advice';
 
@@ -20,11 +20,10 @@ type Candidate = Omit<PushJob,'id'> & {key:string};
 export type JobKeys = Record<string,{id:string;dueAt:number;keepUntil:number}>;
 
 export function pushCandidates(state:State, now:number):Candidate[]{
- if(state.active){
-  const {day,start}=state.active;
-  const limit=effectiveDayLimit(state,day);
-  const budget=Math.max(0,limit-sum(state,day,now,false));
-  const deadline=Math.min(SESSION,budget);
+ const timing=pauseAlertTiming(state,now);
+ if(state.active&&timing){
+  const {start}=state.active;
+  const {limit,budget,beforeGoal,deadline}=timing;
   const source={...state,alerts:[]};
   const candidates=new Map<number,Candidate>();
   // Use the same thresholds and precedence as the in-app reminders.
@@ -35,7 +34,7 @@ export function pushCandidates(state:State, now:number):Candidate[]{
    const alert=dueAlerts(source,dueAt).find(([key])=>id===key);
    if(alert)candidates.set(dueAt,{
     key:`timer:${start}:${id}`,kind:'timer',dueAt,expiresAt:Math.floor(expiresAt),
-    title:alertTitle(id,limit),body:alert[2],
+    title:alertTitle(id,limit,beforeGoal),body:alert[2],
    });
   }
   return [...candidates.values()];

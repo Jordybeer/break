@@ -158,7 +158,7 @@ test('iPhone Safari explains installation and keeps the warning settings usable'
   const dialog = page.getByRole('dialog', { name: 'Meldingen' });
   await dialog.getByText(/Deel.*Zet op beginscherm/).waitFor();
   assert.equal(await dialog.getByRole('button', { name: 'Meldingen aanzetten' }).count(), 0);
-  const lead = dialog.getByRole('group', { name: 'Vóór je pauzelimiet' }).getByRole('button', { name: '30 sec' });
+  const lead = dialog.getByRole('group', { name: 'Vóór je pauzedoel of limiet' }).getByRole('button', { name: '30 sec' });
   await lead.press('Space', { timeout: 2000 });
   assert.equal(await lead.getAttribute('aria-pressed'), 'false');
   await dialog.getByRole('button', { name: 'Terug naar instellingen' }).click();
