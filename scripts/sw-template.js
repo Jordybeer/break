@@ -6,11 +6,39 @@ self.addEventListener('fetch',event=>{const req=event.request,u=new URL(req.url)
  if(ASSETS.includes(u.pathname)){event.respondWith((async()=>{const cache=await caches.open(CACHE);return await cache.match(u.pathname)||fetch(req);})());}
 });
 self.addEventListener('message',e=>{if(e.data==='ACTIVATE_UPDATE')self.skipWaiting();});
-self.addEventListener('notificationclick',event=>{event.notification.close();event.waitUntil((async()=>{const clients=await self.clients.matchAll({type:'window',includeUncontrolled:true});const existing=clients.find(c=>new URL(c.url).origin===self.location.origin);if(existing){await existing.focus();return;}await self.clients.openWindow('/');})());});
 
 // Keep notification metadata separate from the versioned offline shell.
 const PUSH_CACHE='break-push-v1', PUSH_ALLOWLIST='/.break-push/allowed', PUSH_SEEN='/.break-push/seen/';
 let deliveries=Promise.resolve();
+const PROBE_PATH='/?pushtest';
+const PROBE_TTL=24*60*60*1000;
+const probeReceipt=status=>new Response(String(Date.now()+PROBE_TTL),{headers:{'x-break-probe':status}});
+
+self.addEventListener('notificationclick',event=>{
+ event.notification.close();
+ const id=event.notification.data?.probeId;
+ const probe=typeof id==='string'&&/^[\w-]{16,64}$/.test(id);
+ const recorded=probe?deliveries.catch(()=>{}).then(async()=>{
+  const cache=await caches.open(PUSH_CACHE);
+  await cache.put(PUSH_SEEN+id,probeReceipt('opened'));
+ }):null;
+ if(recorded)deliveries=recorded;
+ const opened=(async()=>{
+  const path=probe?PROBE_PATH:'/';
+  const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});
+  const existing=(probe&&windows.find(client=>client.url===self.location.origin+path))||
+   windows.find(client=>new URL(client.url).origin===self.location.origin);
+  if(!existing)return self.clients.openWindow(path);
+  if(probe&&existing.url!==self.location.origin+path){
+   const target=await existing.navigate(path).catch(()=>null);
+   if(target)return target.focus();
+  }
+  return existing.focus();
+ })();
+ event.waitUntil(Promise.all([opened,recorded]).then(([client])=>{
+  if(probe)client?.postMessage('BREAK_PUSH_PROBE_OPENED');
+ }));
+});
 
 self.addEventListener('message',event=>{
  if(event.data==='BREAK_PUSH_CHECK')event.ports[0]?.postMessage('BREAK_PUSH_READY');
@@ -36,18 +64,18 @@ self.addEventListener('push',event=>{
   if((previous&&previous.headers.get('x-break-probe')!=='display_error')||message.expiresAt<=Date.now())return;
 
   const expiration=String(message.expiresAt);
-  const receipt=(status)=>new Response(expiration,{headers:{'x-break-probe':status}});
-  await cache.put(seen,permit.probe?receipt('received'):new Response(expiration));
+  await cache.put(seen,permit.probe?probeReceipt('received'):new Response(expiration));
   try{
    await self.registration.showNotification(message.title,{
     body:message.body,tag:'break-push-'+message.id,icon:'/icon-192.png',renotify:false,
+    ...(permit.probe&&{data:{probeId:message.id}}),
    });
   }catch(error){
-   if(permit.probe)await cache.put(seen,receipt('display_error'));
+   if(permit.probe)await cache.put(seen,probeReceipt('display_error'));
    else await cache.delete(seen);
    throw error;
   }
-  if(permit.probe)await cache.put(seen,receipt('shown'));
+  if(permit.probe)await cache.put(seen,probeReceipt('shown'));
   for(const key of await cache.keys()){
    if(!new URL(key.url).pathname.startsWith(PUSH_SEEN))continue;
    const entry=await cache.match(key);

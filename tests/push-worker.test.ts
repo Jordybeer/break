@@ -10,14 +10,16 @@ const now=Number(new Date('2026-12-01T11:00:00Z'));
 
 function worker(displayError=false){
  const store=new Map<string,Response>();
- const notifications:unknown[]=[];
+ const notifications:Array<{title:string;options:NotificationOptions}>=[];
+ const opened:string[]=[];
+ let time=now;
  let listeners:Record<string,(event:any)=>void>;
  const match=async(key:string|Request)=>store.get(typeof key==='string'?new URL(key,origin).href:key.url)?.clone();
  function start(){
   listeners={};
   vm.runInNewContext(source,{
    __CACHE__:'reported-shell',__ASSETS__:[],Response,URL,Request,
-   Date:class extends Date{static now(){return now}},
+   Date:class extends Date{static now(){return time}},
    caches:{
     open:async()=>({
      match,put:async (key:string,value:Response)=>{store.set(new URL(key,origin).href,value.clone())},
@@ -27,14 +29,19 @@ function worker(displayError=false){
    },
    self:{
     location:{origin},
+    clients:{matchAll:async()=>[],openWindow:async(path:string)=>{opened.push(path)}},
     addEventListener:(name:string,handler:(event:any)=>void)=>{listeners[name]=handler},
-    registration:{showNotification:async (title:string,options:unknown)=>{if(displayError)throw Error("Synthetic display failure");notifications.push({title,options})}},
+    registration:{showNotification:async (title:string,options:NotificationOptions)=>{if(displayError)throw Error("Synthetic display failure");notifications.push({title,options})}},
    },
   });
  }
  start();
  return {
-  start,notifications,
+  start,notifications,opened,goTo:(timestamp:number)=>{time=timestamp},
+  click:(data?:unknown)=>new Promise<void>((resolve,reject)=>listeners.notificationclick({
+   notification:{data,close:()=>{}},
+   waitUntil:(task:Promise<void>)=>task.then(resolve,reject),
+  })),
   receipt:()=>match("/.break-push/seen/"+id),
   permit:(value:Record<string,unknown>)=>store.set(new URL(allowed,origin).href,new Response(JSON.stringify(value))),
   push:(payload:unknown)=>new Promise<void>((resolve,reject)=>listeners.push({
@@ -88,4 +95,21 @@ test('records whether the worker displayed a diagnostic push',async()=>{
  rejected.permit(permit);
  await assert.rejects(rejected.push(payload),/Synthetic display failure/);
  assert.equal((await rejected.receipt())?.headers.get('x-break-probe'),'display_error');
+});
+
+test('records a diagnostic tap after the delivery window and opens the test page',async()=>{
+ const sw=worker(),payload={id,title:'break. · directe pushtest',body:'Dit is een testmelding.',expiresAt:now+30_000};
+ sw.permit({[id]:{expiresAt:now+90_000,test:true,probe:true}});
+ await sw.push(payload);
+ sw.goTo(now+60_000);
+ await sw.click(sw.notifications[0].options.data);
+ assert.equal((await sw.receipt())?.headers.get('x-break-probe'),'opened');
+ assert.deepEqual(sw.opened,['/?pushtest']);
+});
+
+test('ordinary notification taps still open Today without a diagnostic receipt',async()=>{
+ const sw=worker();
+ await sw.click();
+ assert.deepEqual(sw.opened,['/']);
+ assert.equal(await sw.receipt(),undefined);
 });

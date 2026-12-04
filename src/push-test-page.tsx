@@ -5,11 +5,13 @@ import {browserPushDevice} from './web-push';
 type Access='checking'|'locked'|'ready'|'unavailable';
 type Mode='direct'|'scheduled';
 type Trace={
- id?:string;mode?:Mode;dueAt?:number;expiresAt?:number;dispatchedAt?:number;
+ id?:string;mode?:Mode;startedAt?:number;dueAt?:number;expiresAt?:number;dispatchedAt?:number;
  providerStatus?:number;providerError?:'network'|'timeout';
  status:'idle'|'queued'|'sending'|'accepted'|'rejected'|'expired'|'cancelled'|'queue_error';
 };
-type Receipt='received'|'shown'|'display_error'|null;
+type Receipt='received'|'shown'|'display_error'|'opened'|null;
+const SEEN_PROBE_KEY='break-test-seen-probe';
+const delayLabel=(minutes:number)=>minutes===1?'1 minuut':minutes===60?'1 uur':minutes+' minuten';
 
 class TestError extends Error {
  constructor(readonly status:number){super('Pushtest mislukt')}
@@ -65,6 +67,8 @@ const statusText={
 export default function PushTestPage(){
  const device=useMemo(browserPushDevice,[]);
  const [access,setAccess]=useState<Access>('checking');
+ const [delays,setDelays]=useState<number[]>([1]),[delayMinutes,setDelayMinutes]=useState(1);
+ const [seenId,setSeenId]=useState<string|null>(()=>{try{return localStorage.getItem(SEEN_PROBE_KEY)}catch{return null}});
  const [registered,setRegistered]=useState(false),[deviceNote,setDeviceNote]=useState('Toestel controleren…');
  const [syncError,setSyncError]=useState<number|'network'>();
  const [trace,setTrace]=useState<Trace>({status:'idle'});
@@ -72,10 +76,16 @@ export default function PushTestPage(){
  const [message,setMessage]=useState(''),[busy,setBusy]=useState(false);
  const [now,setNow]=useState(Date.now);
  const pending=trace.status==='queued'||trace.status==='sending';
+ const testDelay=trace.mode==='scheduled'&&trace.dueAt!==undefined&&trace.startedAt!==undefined
+  ?delayLabel((trace.dueAt-trace.startedAt)/60_000):null;
 
  useEffect(()=>{
   let active=true;
-  void request().then(()=>{if(active)setAccess('ready')}).catch(error=>{
+  void request().then(result=>{
+   if(!active)return;
+   if(Array.isArray(result.delays))setDelays(result.delays);
+   setAccess('ready');
+  }).catch(error=>{
    if(active)setAccess(error instanceof TestError&&error.status===401?'locked':'unavailable');
   });
   return ()=>{active=false};
@@ -87,10 +97,11 @@ export default function PushTestPage(){
   const marker=next.id?await caches.open(PUSH_CACHE)
    .then(cache=>cache.match(PUSH_SEEN+next.id)).catch(()=>undefined):undefined;
   const status=marker?.headers.get('x-break-probe');
-  setReceipt(status==='shown'||status==='received'||status==='display_error'?status:marker?'received':null);
+  setReceipt(status==='shown'||status==='received'||status==='display_error'||status==='opened'?status:marker?'received':null);
  },[]);
 
  const refresh=useCallback(async()=>{
+  setNow(Date.now());
   const record=device.snapshot();
   setSyncError(record?.status==='active'?record.syncError:undefined);
   if(!('serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window&&'caches' in window)){
@@ -127,27 +138,32 @@ export default function PushTestPage(){
   if(access!=='ready')return;
   const visible=()=>{if(!document.hidden)void refresh()};
   visible();
+  const opened=(event:MessageEvent)=>{if(event.data==='BREAK_PUSH_PROBE_OPENED')visible()};
   window.addEventListener('pageshow',visible);
   document.addEventListener('visibilitychange',visible);
+  navigator.serviceWorker?.addEventListener('message',opened);
   return ()=>{
    window.removeEventListener('pageshow',visible);
    document.removeEventListener('visibilitychange',visible);
+   navigator.serviceWorker?.removeEventListener('message',opened);
   };
  },[access,refresh]);
 
  const follow=pending||(trace.status==='accepted'&&!receipt&&(trace.expiresAt??0)>now);
  useEffect(()=>{
   if(access!=='ready'||!follow||busy)return;
-  const interval=window.setInterval(()=>{if(!document.hidden)void refresh()},1500);
-  return ()=>window.clearInterval(interval);
- },[access,busy,follow,refresh]);
+  const wait=trace.status==='queued'?Math.max(1500,(trace.dueAt??now)-now-5000):1500;
+  const timeout=window.setTimeout(()=>{if(!document.hidden)void refresh()},wait);
+  return ()=>window.clearTimeout(timeout);
+ },[access,busy,follow,now,refresh,trace.dueAt,trace.status]);
 
  async function login(event:FormEvent<HTMLFormElement>){
   event.preventDefault();
   const code=new FormData(event.currentTarget).get('code');
   setBusy(true);setMessage('');
   try{
-   await request({action:'login',code:typeof code==='string'?code.trim():''});
+   const result=await request({action:'login',code:typeof code==='string'?code.trim():''});
+   if(Array.isArray(result.delays))setDelays(result.delays);
    setAccess('ready');
   }catch(error){
    setMessage(error instanceof TestError&&error.status===401?'De toegangscode klopt niet.':problem(error));
@@ -164,15 +180,22 @@ export default function PushTestPage(){
    else{
     const id=crypto.randomUUID();
     let credential:string;
-    try{credential=await device.allowProbe(id)}
+    const delay=mode==='scheduled'?delayMinutes:0;
+    try{credential=await device.allowProbe(id,delay)}
     catch{setMessage('De browser kon de test niet klaarzetten voor de service worker.');return}
-    await applyTrace(await request({action,mode,id},credential));
+    await applyTrace(await request({action,mode,id,...(delay&&{delayMinutes:delay})},credential));
    }
   }catch(error){
    setMessage(problem(error));
    if(error instanceof TestError&&error.status===401)setAccess('locked');
    if(error instanceof TestError&&error.status===410)setRegistered(false);
   }finally{setBusy(false)}
+ }
+
+ function confirmSeen(){
+  if(!trace.id)return;
+  setSeenId(trace.id);
+  try{localStorage.setItem(SEEN_PROBE_KEY,trace.id)}catch{}
  }
 
  async function logout(){
@@ -198,18 +221,27 @@ export default function PushTestPage(){
    {syncError!==undefined&&<p className="muted">Laatste fout bij gewone meldingen {syncError==='network'?'· geen verbinding met de server':'· HTTP '+syncError}.</p>}
    <div className="push-test-actions">
     <button className="smallbtn" disabled={busy||!registered||pending} onClick={()=>void run('start','direct')}>Stuur nu</button>
-    <button className="smallbtn" disabled={busy||!registered||pending} onClick={()=>void run('start','scheduled')}>Stuur over 1 minuut</button>
+    <div className="push-test-delay">
+     <label htmlFor="push-test-delay">Wachttijd</label>
+     <select id="push-test-delay" disabled={busy||!registered||pending} value={delayMinutes} onChange={event=>setDelayMinutes(Number(event.target.value))}>
+      {delays.map(minutes=><option key={minutes} value={minutes}>{delayLabel(minutes)}</option>)}
+     </select>
+    </div>
+    <button className="smallbtn" disabled={busy||!registered||pending} onClick={()=>void run('start','scheduled')}>Stuur over {delayLabel(delayMinutes)}</button>
    </div>
-   <p className="muted">Bij de geplande test kun je je iPhone meteen vergrendelen. Bekijk hier het resultaat als je terugkomt.</p>
+   <p className="muted">Zodra de test in de wachtrij staat, mag je de app sluiten of je iPhone vergrendelen.</p>
    <section aria-label="Testresultaat" className="push-test-result">
-    <h2>{trace.mode==='direct'?'Directe test':trace.mode==='scheduled'?'Geplande test':'Laatste test'}</h2>
+    <h2>{trace.mode==='direct'?'Directe test':trace.mode==='scheduled'?(testDelay?'Geplande test · '+testDelay:'Geplande test'):'Laatste test'}</h2>
     <p role="status">{statusText[trace.status]}</p>
     {trace.id&&<dl>
      {trace.mode==='scheduled'&&trace.dueAt!==undefined&&<><dt>Gepland om</dt><dd>{clock(trace.dueAt)}</dd></>}
      {trace.dispatchedAt!==undefined&&<><dt>Verzending gestart</dt><dd>{clock(trace.dispatchedAt)}</dd></>}
      <dt>Pushdienst</dt><dd>{trace.dispatchedAt===undefined?'Nog niet aangeroepen.':providerMessage(trace)}</dd>
-     <dt>Service worker</dt><dd>{receipt==='shown'?'Melding getoond.':receipt==='display_error'?'Melding ontvangen, maar tonen mislukte.':receipt==='received'?'Push ontvangen. Weergave onbevestigd.':trace.status==='accepted'?'Ontvangst nog onbevestigd.':'Wacht op verzending.'}</dd>
+     <dt>Service worker</dt><dd>{receipt==='opened'?'Melding geopend.':receipt==='shown'?'Melding getoond.':receipt==='display_error'?'Melding ontvangen, maar tonen mislukte.':receipt==='received'?'Push ontvangen. Weergave onbevestigd.':trace.status==='accepted'?'Ontvangst nog onbevestigd.':'Wacht op verzending.'}</dd>
     </dl>}
+    {trace.status==='accepted'&&receipt!=='opened'&&(seenId===trace.id
+     ?<p role="status">Gezien · zelf bevestigd.</p>
+     :<button className="smallbtn" type="button" onClick={confirmSeen}>Ik heb de melding gezien</button>)}
     {trace.status==='queued'&&<button className="smallbtn" disabled={busy||!registered} onClick={()=>void run('cancel')}>Test annuleren</button>}
    </section>
    <button className="smallbtn" disabled={busy} onClick={()=>void logout()}>Pagina vergrendelen</button>

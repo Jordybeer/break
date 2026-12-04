@@ -194,3 +194,16 @@ test('server expiry and a missing browser subscription both require a fresh opt-
   assert.equal(f.requests.at(-1)?.body.action,'unsubscribe');
  }
 });
+
+test('keeps an hour-long diagnostic permit after reopen and removes it when notifications are disabled',async()=>{
+ const f=fakeDevice(),id='long-diagnostic-permit';
+ await f.device.enable(Promise.resolve(f.subscription));
+ const credential=await f.device.allowProbe(id,60);
+ assert.equal(credential,'opaque-device-credential');
+ const expiry=f.time()+3_720_000;
+ f.advance(3_600_000);
+ await f.reopen().reconcile(initial);
+ assert.deepEqual(f.permits()[id],{expiresAt:expiry,test:true,probe:true});
+ await f.reopen().disable();
+ assert.deepEqual(f.permits(),{});
+});

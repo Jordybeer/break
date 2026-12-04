@@ -183,13 +183,13 @@ export class PushDevice {
   });
  }
 
- allowProbe(id:string){
+ allowProbe(id:string,delayMinutes=0){
   return this.env.lock(async()=>{
    const record=this.snapshot();
    if(record?.status!=='active')throw new Error('Meldingen staan uit.');
    const now=this.env.now();
    const permits:PushPermits=Object.fromEntries(Object.entries(record.permits).filter(([,permit])=>permit.expiresAt>now));
-   permits[id]={expiresAt:now+120_000,test:true,probe:true};
+   permits[id]={expiresAt:now+delayMinutes*60_000+120_000,test:true,probe:true};
    await this.env.permit(permits);
    this.save({...record,permits});
    return record.credential;

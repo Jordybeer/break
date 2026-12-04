@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createECDH, createHash } from "node:crypto";
 import test from "node:test";
-import { createPushService } from "../server/push-service.js";
+import { createPushService, JobNotDue } from "../server/push-service.js";
 import type { Device, QueueMessage } from "../server/push-service.js";
 
 const origin = "https://polish.jordy.beer";
@@ -317,4 +317,31 @@ test('can cancel a scheduled push test and reports expiration without sending it
   const trace = await (await page.request({ action: 'status' }, cookie, credential)).json();
   assert.equal(trace.status, 'expired');
   assert.equal(service.delivered.length, 0);
+});
+
+test('queues each supported push-test delay and rejects unlisted delays',async()=>{
+ const service=setup(true),page=testPage(service);
+ const credential=await service.subscribe(),cookie=await page.login();
+ const {delays}=await (await page.request(undefined,cookie)).json();
+ assert.deepEqual(delays,[1,5,10,30,60]);
+
+ const unsupported=await page.request({action:'start',mode:'scheduled',delayMinutes:61,id},cookie,credential);
+ assert.equal(unsupported.status,400);
+ assert.equal(service.queue.size,0);
+
+ for(const delayMinutes of delays){
+  const time=baseTime+delays.indexOf(delayMinutes)*4_000_000;
+  service.goTo(time);
+  const probeId=crypto.randomUUID();
+  const response=await page.request({action:'start',mode:'scheduled',id:probeId,delayMinutes},cookie,credential);
+  assert.equal(response.status,200);
+  const probe=await response.json();
+  assert.equal(probe.dueAt,time+delayMinutes*60_000);
+  assert.equal(probe.expiresAt,probe.dueAt+30_000);
+  const entry=[...service.queue.values()].find(item=>item.dueAt===probe.dueAt)!;
+  await assert.rejects(service.dispatch(entry.message),JobNotDue);
+  service.goTo(probe.dueAt);
+  await service.dispatch(entry.message);
+  assert.ok(service.delivered.some(message=>message.id===probeId));
+ }
 });

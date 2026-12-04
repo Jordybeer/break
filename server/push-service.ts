@@ -5,7 +5,7 @@ import { pushTestAccess } from "./push-test-access.js";
 
 const TEST_COOLDOWN_MS = 10_000;
 const TEST_EXPIRY_MS = 45_000;
-const PROBE_DELAY_MS = 60_000;
+const PROBE_DELAYS = [1, 5, 10, 30, 60];
 const PROBE_WINDOW_MS = 30_000;
 const MAX_CLAIMS_PER_DAY = 100;
 const MAX_ATTEMPTS = 5;
@@ -107,10 +107,10 @@ export function createPushService({ origin, publicKey, testAccessHash, now, stor
 
   function probeResult(probe?: PushProbe) {
     if (!probe) return pushResponse({ status: "idle" });
-    const { id, mode, dueAt, expiresAt, dispatchedAt, providerStatus, providerError } = probe;
+    const { id, mode, startedAt, dueAt, expiresAt, dispatchedAt, providerStatus, providerError } = probe;
     const pending = probe.status === "queued" || probe.status === "sending";
     const status = pending && expiresAt <= now() ? "expired" : probe.status;
-    return pushResponse({ id, mode, status, dueAt, expiresAt, dispatchedAt, providerStatus, providerError });
+    return pushResponse({ id, mode, status, startedAt, dueAt, expiresAt, dispatchedAt, providerStatus, providerError });
   }
 
   async function changeProbe(deviceId: string, change: (probe: PushProbe) => PushProbe | null) {
@@ -157,7 +157,7 @@ export function createPushService({ origin, publicKey, testAccessHash, now, stor
 
   async function handleProbe(request: Request) {
     if (!access || new URL(request.url).origin !== origin) return error(404, "not_found");
-    if (request.method === "GET") return access.authorized(request) ? pushResponse({ ok: true }) : error(401, "locked");
+    if (request.method === "GET") return access.authorized(request) ? pushResponse({ ok: true, delays: PROBE_DELAYS }) : error(401, "locked");
     if (request.method !== "POST") return error(405, "method_not_allowed");
     if (request.headers.get("origin") !== origin) return error(403, "invalid_origin");
     const input = await readJson(request);
@@ -165,7 +165,7 @@ export function createPushService({ origin, publicKey, testAccessHash, now, stor
     if (input.action === "login") {
       const cookie = access.login(input.code);
       if (!cookie) return error(401, "locked");
-      const response = pushResponse({ ok: true });
+      const response = pushResponse({ ok: true, delays: PROBE_DELAYS });
       response.headers.set("set-cookie", cookie);
       return response;
     }
@@ -199,7 +199,11 @@ export function createPushService({ origin, publicKey, testAccessHash, now, stor
       if (previous && (previous.status === "queued" || previous.status === "sending") && previous.expiresAt > time) {
         return error(409, "test_pending");
       }
-      const dueAt = mode === "direct" ? time : time + PROBE_DELAY_MS;
+      const delay = input.delayMinutes ?? 1;
+      if (mode === "scheduled" && (typeof delay !== "number" || !PROBE_DELAYS.includes(delay))) {
+        return error(400, "invalid_delay");
+      }
+      const dueAt = mode === "direct" ? time : time + Number(delay) * 60_000;
       const probe: PushProbe = {
         id, mode, dueAt, expiresAt: dueAt + PROBE_WINDOW_MS,
         startedAt: time, deliveryId: randomUUID(), status: "queued",
