@@ -2,7 +2,7 @@ import {
  SESSION, alertTitle, datekey, dueAlerts, effectiveShiftTimes,
  notificationPrefs, pauseAlertTiming, timeAt, type State,
 } from './model';
-import {nextPause} from './pause-advice';
+import {adviceDuration,nextPause} from './pause-advice';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -52,7 +52,7 @@ export function pushCandidates(state:State, now:number):Candidate[]{
   // A single instant is still useful in Vandaag, but too brief for background delivery.
   if(expiresAt-advice.reminderStart>=5_000)candidates.push({
    key:`pause:${day}:${advice.anchor}`,kind:'pause',dueAt:advice.reminderStart,expiresAt,
-   title:'Goed moment voor een pauze',body:`Nu past een pauze van ${advice.duration} min.`,
+   title:'Goed moment voor een pauze',body:`Nu past een pauze van ${adviceDuration(advice.durationSeconds)}.`,
   });
  }
  if(prefs.shiftLead&&state.shiftNoticeDay!==day){

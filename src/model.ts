@@ -10,7 +10,7 @@ export const SHIFT_LEADS=[0,5,15,30,60] as const;
 export type NotificationPrefs={leads:number[];session:boolean;budget:boolean;shiftLead:number;smart?:boolean};
 export const DEFAULT_NOTIFICATIONS:NotificationPrefs={leads:[90,30],session:true,budget:true,shiftLead:0};
 export function notificationPrefs(s:State):NotificationPrefs{return s.notificationPrefs??DEFAULT_NOTIFICATIONS}
-export type State = {logs:Log[];active:Active|null;days:Record<string,{s:DayState;shift:Shift;zotteOnly?:boolean}>;weeks:Record<string,Shift>;absences?:Record<string,Absence>;endOverrides?:Record<string,string|null>;notificationPrefs?:NotificationPrefs;shiftNoticeDay?:string;lunches?:Record<string,string|null>;zotteFreeDays?:Record<string,number>;officeDays?:[number,number]|null;smartNotice?:{day:string;anchor:number;at:number};alerts:string[];goal:number;[key:string]:unknown};
+export type State = {logs:Log[];active:Active|null;days:Record<string,{s:DayState;shift:Shift;zotteOnly?:boolean}>;weeks:Record<string,Shift>;absences?:Record<string,Absence>;endOverrides?:Record<string,string|null>;notificationPrefs?:NotificationPrefs;shiftNoticeDay?:string;lunches?:Record<string,string|null>;zotteFreeDays?:Record<string,number>;officeDays?:[number,number]|null;smartNotice?:{day:string;anchor:number;at:number};deferredPause?:{context:string;after:number};alerts:string[];goal:number;[key:string]:unknown};
 export const initial = ():State => ({logs:[],active:null,days:{},weeks:{},alerts:[],goal:30});
 export function parseState(raw:string|null):State {
  if(raw===null)return initial();
@@ -25,6 +25,7 @@ export function parseState(raw:string|null):State {
  if(s.zotteFreeDays!==undefined&&(!s.zotteFreeDays||typeof s.zotteFreeDays!=='object'||Array.isArray(s.zotteFreeDays)||Object.entries(s.zotteFreeDays).some(([k,v])=>!validDateKey(k)||![1,2,3,4,5].includes(v))))throw Error('Ongeldige vrije dag');
  if(s.officeDays!==undefined&&s.officeDays!==null&&!validOfficeDays(s.officeDays))throw Error('Kies twee verschillende kantoordagen.');
  if(s.smartNotice!==undefined&&(!s.smartNotice||!validDateKey(s.smartNotice.day)||!Number.isFinite(s.smartNotice.anchor)||!Number.isFinite(s.smartNotice.at)))throw Error('Ongeldige pauzemelding');
+ if(s.deferredPause!==undefined&&(!s.deferredPause||typeof s.deferredPause.context!=='string'||!Number.isFinite(s.deferredPause.after)))throw Error('Ongeldig uitgesteld pauzevoorstel');
  if(s.shiftNoticeDay!==undefined&&!validDateKey(s.shiftNoticeDay))throw Error('Ongeldige shiftmelding');
  const valid=(x:unknown):x is Active=>!!x&&typeof x==='object'&&typeof (x as Active).day==='string'&&Number.isFinite((x as Active).start);
  if(s.active!==null&&(!valid(s.active)||(s.active.targetSeconds!==undefined&&!validPauseTarget(s.active.targetSeconds))))throw Error('Ongeldige actieve pauze');
@@ -77,7 +78,7 @@ export function stats(s:State,d:Date,now:number){
  return {days,past,future,total,avg:past.length?total/past.length:0,balance};
 }
 function validPauseTarget(value:unknown):value is number{
- return typeof value==='number'&&value>=120&&value<=SESSION&&Number.isInteger(value/60);
+ return typeof value==='number'&&value>=120&&value<=SESSION&&Number.isInteger(value);
 }
 export function toggle(s:State,now:number,targetSeconds?:number):State{
  if(s.active)return {...s,logs:[...s.logs,{id:crypto.randomUUID?.()??String(now),day:s.active.day,start:s.active.start,end:Math.max(now,s.active.start)}],active:null};

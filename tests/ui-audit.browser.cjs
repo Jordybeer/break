@@ -212,10 +212,10 @@ test('Vandaag shows availability separately from preference and starts a six-min
   }, { day, logStart: at('09:39:00'), logEnd: at('09:46:34') });
   await page.reload();
   const messages = [
-    ['10:41:00', 'Nu past een pauze van 8 min · liefst rond 11:15'],
+    ['10:41:00', 'Nu past een pauze van 8 min · goed moment rond 11:15'],
     ['11:21:00', 'Nu past een pauze van 8 min · start uiterlijk 11:22'],
-    ['11:34:00', 'Vanaf 13:00 past een pauze van 8 min · liefst rond 14:00'],
-    ['13:00:00', 'Nu past een pauze van 8 min · liefst rond 14:00'],
+    ['11:34:00', 'Rond 14:00 past een pauze van 10 min · kan vanaf 13:00'],
+    ['13:00:00', 'Nu past tot 10 min pauze · goed moment rond 14:00'],
     ['11:24:00', 'Nu past een pauze van 6 min'],
   ];
   for (const [clock, text] of messages) {
@@ -228,4 +228,49 @@ test('Vandaag shows availability separately from preference and starts a six-min
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('break-local-v1')).active.targetSeconds), 360);
   await page.clock.setFixedTime(at('11:29:30'));
   await page.locator('.compact-hero').getByRole('status').getByText('Nog 30 sec.', { exact: true }).waitFor();
+});
+
+test('Vandaag shows the last full opportunity and Later recalculates the late budget', async t => {
+ const page=await open(t,{width:320,theme:'dark'});
+ async function schedule(shift,end,lunch,logs,time){
+  await page.evaluate(({day,shift,end,lunch,logs})=>{
+   const state=JSON.parse(localStorage.getItem('break-local-v1'));
+   state.days[day].shift=shift;
+   state.endOverrides={[day]:end};
+   state.lunches={[day]:lunch};
+   state.logs=logs;
+   delete state.deferredPause;
+   localStorage.setItem('break-local-v1',JSON.stringify(state));
+  },{day,shift,end,lunch,logs:logs.map(([start,end],index)=>({id:'synthetic-'+index,day,start:at(start),end:at(end)}))});
+  await page.clock.setFixedTime(at(time));
+  await page.reload();
+ }
+ const hint=page.locator('.hero-hint');
+ await schedule('early','16:30','12:00',[['09:45:00','09:54:03'],['14:44:37','14:52:37']],'15:45:00');
+ await hint.getByText('Nu past tot 10 min pauze · start uiterlijk 15:50',{exact:true}).waitFor();
+ await button(page,'Later').click();
+ await hint.getByText('Om 15:50 heb je tijd voor nog eens 10 minuten.',{exact:true}).waitFor();
+ await button(page,'Later').click();
+ await hint.getByText('Om 15:55 heb je tijd voor nog eens 5 minuten.',{exact:true}).waitFor();
+ await button(page,'Later').click();
+ await hint.getByText('Later past er geen pauze meer.',{exact:true}).waitFor();
+ assert.equal(await button(page,'Later').count(),0);
+ await button(page,'Start pauze').click();
+ await button(page,'Stop pauze').waitFor();
+ assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('break-local-v1')).active.targetSeconds),undefined);
+ await button(page,'Stop pauze').click();
+
+ await page.setViewportSize({width:390,height:664});
+ await page.emulateMedia({colorScheme:'light'});
+ await schedule('late','23:30','18:00',[['14:30:00','14:40:00'],['16:00:00','16:10:00'],['19:25:00','19:30:08']],'20:38:00');
+ await hint.getByText('Nu past tot 4 min 52 sec pauze · goed moment rond 21:05',{exact:true}).waitFor();
+ await button(page,'Later').click();
+ await hint.getByText('Rond 21:10 past een pauze van 4 min 52 sec',{exact:true}).waitFor();
+ await page.reload();
+ await hint.getByText('Rond 21:10 past een pauze van 4 min 52 sec',{exact:true}).waitFor();
+ await page.clock.setFixedTime(at('21:10:00'));
+ await button(page,'Start pauze').click();
+ await button(page,'Stop pauze').waitFor();
+ assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('break-local-v1')).active.targetSeconds),292);
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
 });

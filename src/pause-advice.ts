@@ -90,36 +90,124 @@ export function gapPreference(s:State,day:string){
  return gaps.length>=5?Math.max(60,Math.min(150,median(local.length>=5?local:gaps))):90;
 }
 
-/** Find the first usable interval, then choose a comfortable point inside it. */
+const MIN_BREAK=120, MAX_SEGMENTS=3;
+type WorkWindow={opens:number;closes:number;anchor:number;workEnd:number;morning:boolean};
+type Slot={window:WorkWindow;start:number;at:number;seconds:number;softStart:number;ideal:number};
+
+function findSlot(windows:WorkWindow[],notBefore:number,now:number,wanted:number,gap:number,previousEnd=0){
+ for(const window of windows){
+  const start=Math.max(window.opens,notBefore);
+  const earliest=Math.max(start,now);
+  const seconds=Math.min(wanted,Math.floor((window.closes-earliest)/1000));
+  if(seconds<MIN_BREAK)continue;
+
+  const anchor=Math.max(window.anchor,previousEnd);
+  const ideal=Math.ceil((anchor+gap*MIN)/PREFERENCE_ROUND)*PREFERENCE_ROUND;
+  const latest=window.closes-seconds*1000;
+  let preferable=Math.max(start,latest-PREFERENCE_ROUND);
+  if(window.morning){
+   const beforeLunch=window.workEnd-PREFERRED_LUNCH_BUFFER-seconds*1000;
+   if(beforeLunch>=Math.max(start,ideal-REMINDER_LEAD))preferable=Math.min(preferable,beforeLunch);
+  }
+  const softStart=Math.max(start,Math.floor(Math.min(ideal,preferable)/PREFERENCE_ROUND)*PREFERENCE_ROUND);
+  return {window,start,at:earliest,seconds,softStart,ideal};
+ }
+ return null;
+}
+
+/** Penalize long stretches of work and short fragments. Lunch starts a new work block. */
+function planCost(windows:WorkWindow[],slots:Slot[],gap:number,usual:number){
+ let cost=(slots.length-1)*6;
+ for(const window of windows){
+  let anchor=window.anchor;
+  for(const slot of slots){
+   if(slot.window!==window)continue;
+   const work=(slot.at-anchor)/MIN;
+   cost+=Math.max(0,work-gap)+work/20;
+   cost+=Math.max(0,4-slot.seconds/60)**2*12+Math.abs(usual-slot.seconds)/120;
+   cost+=Math.abs(slot.at-Math.max(slot.softStart,slot.start))/MIN/5;
+   anchor=slot.at+slot.seconds*1000;
+  }
+  const tail=(window.workEnd-anchor)/MIN;
+  cost+=Math.max(0,tail-gap)+tail/20;
+ }
+ return cost;
+}
+
+/** Compare a longer break with shorter, separated breaks, including starting later. */
 export function nextPause(s:State,now:number,trend?:PauseTrend){
  const day=datekey(new Date(now)),w=workdayStatus(s,now),lunch=lunchTimes(s,day),shift=effectiveShiftTimes(s,day);
  if(s.active||w.phase!=='working'||!lunch||!shift)return null;
- const remaining=Math.floor((effectiveDayLimit(s,day)-sum(s,day,now))/60);
- if(remaining<2)return null;
+ const budget=Math.floor(effectiveDayLimit(s,day)-sum(s,day,now));
+ if(budget<MIN_BREAK)return null;
  const last=s.logs.filter(l=>l.day===day&&l.end<=now).sort((a,b)=>b.end-a.end)[0];
- const preference=trend??pauseTrend(s,day);
- const durationWanted=Math.min(SESSION/60,remaining,Math.max(3,Math.round(preference.preference)));
- for(const [opens,closes] of legalPauseWindows(s,day)){
-  const start=Math.max(opens,last?last.end+MIN_PAUSE_GAP:opens);
-  const duration=Math.min(durationWanted,Math.floor((closes-Math.max(start,now))/MIN));
-  if(duration<2)continue;
-  const end=closes-duration*MIN;
+ const shiftStart=timeAt(day,shift[0]),shiftEnd=timeAt(day,shift[1]);
+ const context=[day,shiftStart,shiftEnd,lunch[0],last?.end??0,budget].join(':');
+ const later=s.deferredPause?.context===context?s.deferredPause.after:0;
+ const windows=legalPauseWindows(s,day).map(([opens,closes])=>{
+  const morning=opens<lunch[0];
+  return {opens,closes,morning,anchor:Math.max(morning?shiftStart:lunch[1],last?.end??0),workEnd:morning?lunch[0]:shiftEnd};
+ }).filter(window=>window.closes>now);
+ const earliest=Math.max(last?last.end+MIN_PAUSE_GAP:0,later);
+ const gap=gapPreference(s,day);
+ const usual=Math.min(budget,Math.max(180,Math.round((trend??pauseTrend(s,day)).preference)*60));
+ const longest=findSlot(windows,earliest,now,Math.min(SESSION,budget),gap);
+ if(!longest)return null;
+ const shortest=findSlot(windows,earliest,now,MIN_BREAK,gap)!;
+ const another=findSlot(windows,shortest.at+(MIN_BREAK*1000)+MIN_PAUSE_GAP,now,MIN_BREAK,gap);
+ const closingWindow=longest.window===windows.at(-1);
+ const urgent=closingWindow&&!another;
+ let best=longest,bestCost=Infinity;
 
-  // Lunch and completed pauses start a new block of planned working time.
-  const afterLunch=opens>=lunch[1];
-  const anchor=Math.max(timeAt(day,shift[0]),last?.end??0,afterLunch?lunch[1]:0);
-  const ideal=Math.ceil((anchor+gapPreference(s,day)*MIN)/PREFERENCE_ROUND)*PREFERENCE_ROUND;
-
-  // Reserve one rounding step when there is room. Keep the 45-minute lunch margin
-  // when it falls in the usual preference interval, without narrowing availability.
-  let preferredEnd=Math.max(start,end-PREFERENCE_ROUND);
-  const lunchMargin=lunch[0]-PREFERRED_LUNCH_BUFFER-duration*MIN;
-  if(!afterLunch&&lunchMargin>=Math.max(start,ideal-REMINDER_LEAD))preferredEnd=Math.min(preferredEnd,lunchMargin);
-  const preferredStart=Math.max(start,Math.floor(Math.min(ideal,preferredEnd)/PREFERENCE_ROUND)*PREFERENCE_ROUND);
-  const reminderStart=Math.max(start,Math.min(preferredStart,ideal-REMINDER_LEAD,end-REMINDER_LEAD));
-  return {day,anchor,start,end,duration,preferredStart,reminderStart};
+ for(let count=1;count<=(another?MAX_SEGMENTS:1)&&count*MIN_BREAK<=budget;count++){
+  const lengths=count===1?[urgent?longest.seconds:usual,longest.seconds]:[Math.max(MIN_BREAK,Math.floor(budget/count/60)*60),usual];
+  for(const length of new Set(lengths)){
+   const first=findSlot(windows,earliest,now,Math.min(SESSION,length,budget-(count-1)*MIN_BREAK),gap)!;
+   const latest=first.window.closes-first.seconds*1000;
+   const balanced=Math.round((first.window.anchor+(first.window.workEnd-first.window.anchor)/(count+1))/PREFERENCE_ROUND)*PREFERENCE_ROUND;
+   const starts=[first.at,first.softStart,balanced];
+   for(const candidate of new Set(starts.map(at=>Math.max(first.at,Math.min(latest,at))))){
+    const slots=[{...first,at:candidate}];
+    let left=budget-first.seconds;
+    for(let remaining=count-1;remaining>0;remaining--){
+     const previous=slots.at(-1)!;
+     const notBefore=previous.at+previous.seconds*1000+MIN_PAUSE_GAP;
+     const next=findSlot(windows,notBefore,now,Math.min(SESSION,Math.floor(left/remaining),length),gap,previous.at+previous.seconds*1000);
+     if(!next)break;
+     next.at=Math.max(next.at,next.softStart);
+     slots.push(next);
+     left-=next.seconds;
+    }
+    if(slots.length!==count)continue;
+    const cost=planCost(windows,slots,gap,usual);
+    if(cost<bestCost){bestCost=cost;best=slots[0]}
+   }
+  }
  }
- return null;
+
+ const {window,start,seconds,at,ideal}=best,end=window.closes-seconds*1000;
+ const preferredStart=at;
+ const reminderStart=Math.max(start,Math.min(preferredStart,ideal-REMINDER_LEAD,end-REMINDER_LEAD));
+ return {day,anchor:window.anchor,context,start,end,closes:window.closes,duration:seconds/60,durationSeconds:seconds,
+  preferredStart,reminderStart,lastWindow:window===windows.at(-1),
+  maxNowSeconds:window===longest.window&&longest.start<=now?longest.seconds:null};
+}
+
+export function postponePause(s:State,now:number){
+ const advice=nextPause(s,now);
+ if(!advice)return s;
+ const after=(Math.floor(advice.preferredStart/PREFERENCE_ROUND)+1)*PREFERENCE_ROUND;
+ return {...s,deferredPause:{context:advice.context,after}};
+}
+
+export function adviceClock(time:number){
+ const second=new Date(time).getSeconds();
+ return shortClock(time)+(second?':'+String(second).padStart(2,'0'):'');
+}
+
+export function adviceDuration(seconds:number){
+ const minutes=Math.floor(seconds/60),rest=seconds%60;
+ return [minutes?minutes+' min':'',rest?rest+' sec':''].filter(Boolean).join(' ');
 }
 export function smartPauseReminder(s:State,now:number,advice=nextPause(s,now)){
  if(notificationPrefs(s).smart===false||!advice||now<advice.reminderStart||now>advice.end)return null;

@@ -1,7 +1,8 @@
+import {materializePushJobs,pushCandidates} from '../src/push-schedule';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {initial,type State,setAbsence,setLunch,setShiftEnd,effectiveDayLimit,LIMIT} from '../src/model';
-import {gapPreference,legalPauseWindows,nextPause,pauseAdvice,pauseTrend} from '../src/pause-advice';
+import {initial,type State,setAbsence,setLunch,setShiftEnd,effectiveDayLimit,LIMIT,parseState,toggle} from '../src/model';
+import {gapPreference,legalPauseWindows,nextPause,pauseAdvice,pauseTrend,postponePause,smartPauseReminder} from '../src/pause-advice';
 const day='2026-12-01', at=(clock:string)=>new Date(day+'T'+clock+':00').getTime();
 const base:State={...initial(),days:{[day]:{s:1,shift:'day'}}};
 function history(minutes:number[],older:number[]=[]) {
@@ -62,9 +63,9 @@ const lateShift = setLunch(setShiftEnd({
 test('a late preferred interval still allows one earlier break within the 05:50 budget',()=>{
  const a=nextPause(lateShift,at('20:31'))!;
  assert.equal(a.start,at('21:15')+51000);
- assert.equal(a.preferredStart,at('21:50'));
- assert.equal(a.end,at('21:55'));
- assert.equal(a.duration,5);
+ assert.equal(a.preferredStart,at('21:45'));
+ assert.equal(a.end,at('21:54')+10000);
+ assert.equal(a.durationSeconds,350);
 });
 
 test('late advice shortens a break to the time left before the shift buffer',()=>{
@@ -105,7 +106,7 @@ test('offer the shorter break that fits before lunch before jumping to a later w
  }
  const a=nextPause(afterFirst,at('11:29'))!;
  assert.equal(a.start,at('13:00'));
- assert.equal(a.duration,8);
+ assert.equal(a.duration,10);
 });
 
 test('lunch resets the preference clock and the 30-minute lunch buffer defines availability',()=>{
@@ -113,7 +114,7 @@ test('lunch resets the preference clock and the 30-minute lunch buffer defines a
   const a=nextPause(afterFirst,at(now))!;
   assert.equal(a.start,at('13:00'));
   assert.equal(a.preferredStart,at('14:00'));
-  assert.equal(a.end,at('15:52'));
+  assert.equal(a.end,at('15:50'));
  }
  const changed=nextPause(setLunch(afterFirst,day,'12:25'),at('13:00'))!;
  assert.equal(changed.start,at('13:25'));
@@ -143,11 +144,11 @@ test('learn a robust working gap without learning from the time spanning lunch',
  assert.equal(nextPause(s,at('13:00'))?.preferredStart,at('13:30'));
 });
 
-test('a short day floors 7:03 to seven useful minutes, and under two minutes gets no proposal',()=>{
+test('a short day preserves the exact 7:03 and under two minutes gets no proposal',()=>{
  const half=setShiftEnd({...workday,logs:[{id:'half',day,start:at('09:30'),end:at('09:38')-3000}]},day,'12:30');
  assert.equal(effectiveDayLimit(half,day),900);
- assert.equal(nextPause(half,at('10:45'))?.duration,7);
- assert.equal(nextPause(half,at('10:45'))?.end,at('11:23'));
+ assert.equal(nextPause(half,at('10:45'))?.durationSeconds,423);
+ assert.equal(nextPause(half,at('10:45'))?.end,at('11:22')+57000);
  const almostEmpty={...workday,logs:[{id:'used',day,start:at('09:00'),end:at('09:28')+1000}]};
  assert.equal(nextPause(almostEmpty,at('10:45')),null);
 });
@@ -165,4 +166,61 @@ test('every recommendation on early, normal and late shifts fits its full hard i
    assert.ok(legalPauseWindows(state,day).some(([opens,closes])=>a.start>=opens&&a.end+a.duration*60000===closes));
   }
  }
+});
+
+test('expose the full ten minutes at the last useful opportunity',()=>{
+ const state={...workday,logs:[
+  {id:'first',day,start:at('09:45'),end:at('09:54')+3000},
+  {id:'last',day,start:at('14:44')+37000,end:at('14:52')+37000},
+ ]};
+ const advice=nextPause(state,at('15:45'))!;
+ assert.equal(advice.durationSeconds,600);
+ assert.equal(advice.end,at('15:50'));
+ assert.equal(advice.end+advice.durationSeconds*1000,at('16:00'));
+ const later=postponePause(state,at('15:45'));
+ assert.equal(nextPause(later,at('15:45'))?.preferredStart,at('15:50'));
+ const laterAgain=postponePause(later,at('15:45'));
+ assert.equal(nextPause(laterAgain,at('15:45'))?.durationSeconds,300);
+ assert.equal(nextPause(postponePause(laterAgain,at('15:45')),at('15:45')),null);
+});
+
+test('a small late balance is useful in one exact pause and Later replaces the advice job',()=>{
+ const state=setLunch(setShiftEnd({...base,days:{[day]:{s:1,shift:'late'}},logs:[
+  {id:'first',day,start:at('14:30'),end:at('14:40')},
+  {id:'second',day,start:at('16:00'),end:at('16:10')},
+  {id:'last',day,start:at('19:25'),end:at('19:30')+8000},
+ ]},day,'23:30'),day,'18:00');
+ const now=at('20:38'),initialAdvice=nextPause(state,now)!;
+ assert.equal(initialAdvice.durationSeconds,292);
+ const pending=pushCandidates(state,now).find(job=>job.kind==='pause');
+ assert.ok(pending);
+ const deferred=postponePause(state,now);
+ const later=nextPause(deferred,now)!;
+ assert.ok(later.preferredStart>initialAdvice.preferredStart);
+ assert.ok(later.start>now&&later.durationSeconds<=292);
+ const updated=pushCandidates(deferred,now).filter(job=>job.kind==='pause');
+ assert.equal(updated.length,1);
+ assert.equal(updated[0].key,pending.key);
+ assert.ok(updated[0].dueAt>pending.dueAt);
+ assert.equal(smartPauseReminder(deferred,pending.dueAt),null);
+ const original=materializePushJobs([pending],{},now,()=> 'original');
+ const replacement=materializePushJobs(updated,original.keys,now,()=> 'unexpected');
+ assert.equal(replacement.jobs[0].id,original.jobs[0].id);
+ assert.equal(replacement.jobs[0].dueAt,updated[0].dueAt);
+ const started=toggle({...state,notificationPrefs:{leads:[30],session:true,budget:true,smart:true,shiftLead:0}},now,initialAdvice.durationSeconds);
+ assert.equal(parseState(JSON.stringify(started)).active?.targetSeconds,292);
+ assert.ok(pushCandidates(started,now).some(job=>job.kind==='timer'&&job.dueAt===now+262_000));
+ assert.equal(nextPause(parseState(JSON.stringify(deferred)),now)?.start,later.start);
+});
+
+test('actual finish and a lunch edit invalidate the deferred recommendation and still apply spacing',()=>{
+ const now=at('10:41'),deferred=postponePause(afterFirst,now);
+ const old=nextPause(deferred,now)!;
+ const finished={...deferred,logs:[...deferred.logs,{id:'actual',day,start:now,end:at('10:45')+17000}]};
+ const recalculated=nextPause(finished,at('10:46'))!;
+ assert.equal(recalculated.start,at('13:00'));
+ const adjusted=setLunch(finished,day,'12:25');
+ assert.equal(nextPause(adjusted,at('13:05'))?.start,at('13:25'));
+ assert.ok((nextPause(adjusted,at('10:46'))?.start??Infinity)>=at('11:30')+17000);
+ assert.notEqual(recalculated.context,old.context);
 });

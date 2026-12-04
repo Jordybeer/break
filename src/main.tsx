@@ -8,7 +8,7 @@ import type {PauseChartActions} from './pause-chart';
 import {Drawer} from '@base-ui/react/drawer';
 import NumberFlow from '@number-flow/react';
 import {Toaster,toast} from 'sonner';
-import {pauseTrend,pauseAdvice,nextPause,smartPauseReminder,shortClock,pauseStartWarning} from './pause-advice';
+import {pauseTrend,pauseAdvice,nextPause,smartPauseReminder,shortClock,pauseStartWarning,postponePause,adviceDuration,adviceClock} from './pause-advice';
 import './style.css';
 
 const PauseChart=lazy(()=>import('./pause-chart'));
@@ -71,8 +71,8 @@ function Today({s,now,onEdit,onPlan,onHistory,onLunch,onPause,alert,mutate}:{s:S
   return latest===null?log.end:Math.max(latest,log.end);
  },null);
  const {remaining:r,e,targetLeft}=status;
- const trend=useMemo(()=>pauseTrend(s,k),[s,k]),suggestion=useMemo(()=>nextPause(s,now,trend),[s,Math.floor(now/60000),trend]);
- const advice=suggestion&&now>suggestion.end?nextPause(s,now,trend):suggestion;
+ const trend=useMemo(()=>pauseTrend(s,k),[s,k]);
+ const advice=useMemo(()=>nextPause(s,now,trend),[s,Math.floor(now/1000),trend]);
  const shift=effectiveShiftTimes(s,k),lunch=lunchTimes(s,k);
  const absence=absenceLabel(effectiveAbsence(s,k))??(isPaidFree(s,k)?'Betaalde vrije dag':isZotteSunday(s,k)?'Vrije dag':null),shiftLabel=absence??(plannedWorkday(s,k)?(s.days[k]?.s===2?'Kantoordag':'Thuiswerkdag'):'Geen shift gepland');
  const [expanded,setExpanded]=useState(()=>{try{return localStorage.getItem('break-today-expanded')==='true'}catch{return false}});
@@ -92,20 +92,27 @@ function Today({s,now,onEdit,onPlan,onHistory,onLunch,onPause,alert,mutate}:{s:S
  if(targetLeft!==null&&status.urgent&&(targetReached||status.left<targetLeft)){
   hint=status.over?limitReached:`Nog ${shortDuration(status.displayLeft)} tot je pauzelimiet`;
  }else if(!a&&advice){
-  const duration=advice.duration+' min',canStart=now>=advice.start;
+  const duration=adviceDuration(advice.durationSeconds),canStart=now>=advice.start;
+  const target=adviceClock(advice.preferredStart);
   if(!canStart&&advice.start===advice.end){
-   hint=`Om ${shortClock(advice.start)} heb je tijd voor ${lastPauseEnd===null?'':'nog eens '}${advice.duration} minuten.`;
-  }else{
-   const first=shortClock(Math.ceil(advice.start/60000)*60000);
-   hint=canStart?`Nu past een pauze van ${duration}`:`Vanaf ${first} past een pauze van ${duration}`;
+   const spoken=advice.durationSeconds%60===0?advice.duration+' minuten':duration;
+   hint=`Om ${target} heb je tijd voor ${lastPauseEnd===null?'':'nog eens '}${spoken}.`;
+  }else if(canStart){
+   const maximum=advice.lastWindow?advice.maxNowSeconds:null;
    const timeLeft=advice.end-now;
-   if(canStart&&timeLeft>=60000&&timeLeft<=20*60000)hint+=` · start uiterlijk ${shortClock(advice.end)}`;
-   else if(advice.preferredStart-Math.max(now,advice.start)>=5*60000)hint+=` · liefst rond ${shortClock(advice.preferredStart)}`;
+   const showsMaximum=maximum===advice.durationSeconds;
+   hint=showsMaximum?`Nu past tot ${duration} pauze`:`Nu past een pauze van ${duration}`;
+   if(timeLeft>0&&timeLeft<=20*60000&&(showsMaximum||timeLeft>=60000))hint+=` · start uiterlijk ${adviceClock(advice.end)}`;
+   else if(advice.preferredStart-now>=5*60000)hint+=` · goed moment rond ${target}`;
+   if(maximum&&maximum>advice.durationSeconds)hint+=` · tot ${adviceDuration(maximum)} mogelijk`;
+  }else{
+   hint=`Rond ${target} past een pauze van ${duration}`;
+   if(advice.preferredStart-advice.start>=5*60000)hint+=` · kan vanaf ${adviceClock(advice.start)}`;
   }
  }else if(!a&&w.phase==='before'){
   hint=`Je begint over ${workMinutes(w.remaining??0,true)}`;
  }else if(!a&&w.phase==='working'&&lunch){
-  hint=`Nog ${workMinutes(w.remaining??0,true)} werken`;
+  hint=s.deferredPause?.context.startsWith(k+':')?'Later past er geen pauze meer.':`Nog ${workMinutes(w.remaining??0,true)} werken`;
  }
  const limitExceeded=a?status.left<0:r<0;
  const nearTarget=targetLeft!==null&&targetLeft<=90;
@@ -130,7 +137,11 @@ function Today({s,now,onEdit,onPlan,onHistory,onLunch,onPause,alert,mutate}:{s:S
  </div>
  <div className="today-support">
   <div className="today-hint">
-   {needsLunch?<button type="button" className="hero-hint hero-lunch-action" onClick={onLunch}>Vul je lunchtijd in</button>:hint&&<p className="muted hero-hint">{hint}</p>}
+   {needsLunch?<button type="button" className="hero-hint hero-lunch-action" onClick={onLunch}>Vul je lunchtijd in</button>:hint&&(
+    advice&&!a?<div className="today-recommendation"><p className="muted hero-hint">{hint}</p>
+     <button type="button" className="smallbtn today-later" onClick={()=>mutate(state=>postponePause(state,Date.now()))}>Later</button>
+    </div>:<p className="muted hero-hint">{hint}</p>
+   )}
    {!a&&lastPauseEnd!==null&&<p className="muted today-last-pause">Sinds je laatste pauze: {shortDuration((now-lastPauseEnd)/1000)}</p>}
   </div>
   <button type="button" className="today-disclosure" aria-expanded={expanded} aria-controls="today-details" aria-label={expanded?'Overzicht verbergen':'Overzicht tonen'} onClick={toggleDetails}>
@@ -638,7 +649,7 @@ function App(){
  useEffect(()=>{const sync=()=>{try{const next=parseState(localStorage.getItem(KEY));ref.current=next;setS(next);setError('')}catch{setError('Lokale opslag kan niet worden gelezen.')}setNow(Date.now())};const onStorage=(e:StorageEvent)=>{if(e.key===KEY||e.key===null)sync()};const onVisible=()=>{if(!document.hidden)sync()};window.addEventListener('storage',onStorage);document.addEventListener('visibilitychange',onVisible);window.addEventListener('pageshow',sync);const id=window.setInterval(()=>setNow(Date.now()),500);return ()=>{clearInterval(id);window.removeEventListener('storage',onStorage);document.removeEventListener('visibilitychange',onVisible);window.removeEventListener('pageshow',sync)}},[]);
  useEffect(()=>{if(!s.active){setAlert('');return}const due=dueAlerts(s,now);if(!due.length)return;let deliver:typeof due=[];const ok=mutate(x=>{deliver=dueAlerts(x,Date.now());return deliver.length?{...x,alerts:[...x.alerts,...deliver.map(y=>y[0])]}:x});if(ok&&deliver.length){const latest=currentPauseAlert(ref.current,Date.now(),deliver);if(!latest)return;const msg=latest[2];setAlert(msg);if(!replacesLocalPush){void showAlert(msg,alertTitle(latest[0],effectiveDayLimit(ref.current,s.active.day),pauseAlertTiming(ref.current,now)?.beforeGoal));try{navigator.vibrate?.([70,60,70])}catch{}}}},[now,s.active,s.alerts,mutate,replacesLocalPush]);
  useEffect(()=>{if(replacesLocalPush)return;const reminder=dueShiftReminder(s,now);if(!reminder)return;let deliver:ReturnType<typeof dueShiftReminder>=null;const ok=mutate(x=>{deliver=dueShiftReminder(x,Date.now());return deliver?{...x,shiftNoticeDay:deliver.day}:x});const result=deliver as ReturnType<typeof dueShiftReminder>;if(ok&&result){void showAlert(result.message,'Bijna klaar!','break-shift');if(!document.hidden)toast.info('Bijna klaar!',{description:result.message})}},[now,s,mutate,replacesLocalPush]);
- useEffect(()=>{if(replacesLocalPush)return;const a=smartPauseReminder(s,now);if(!a)return;if(document.hidden&&(!('Notification' in window)||Notification.permission!=='granted'))return;let sent:ReturnType<typeof smartPauseReminder>=null;const ok=mutate(x=>{sent=smartPauseReminder(x,Date.now());return sent?{...x,smartNotice:{day:sent.day,anchor:sent.anchor,at:Date.now()}}:x});const result=sent as ReturnType<typeof smartPauseReminder>;if(ok&&result){const message=`Nu past een pauze van ${result.duration} min.`+(result.start<result.end?` Start ten laatste om ${shortClock(result.end)}.`:'');if('Notification' in window&&Notification.permission==='granted')void showAlert(message,'Goed moment voor een pauze','break-suggest');else if(!document.hidden)toast.info('Goed moment voor een pauze',{description:message})}},[now,s,mutate,replacesLocalPush]);
+ useEffect(()=>{if(replacesLocalPush)return;const a=smartPauseReminder(s,now);if(!a)return;if(document.hidden&&(!('Notification' in window)||Notification.permission!=='granted'))return;let sent:ReturnType<typeof smartPauseReminder>=null;const ok=mutate(x=>{sent=smartPauseReminder(x,Date.now());return sent?{...x,smartNotice:{day:sent.day,anchor:sent.anchor,at:Date.now()}}:x});const result=sent as ReturnType<typeof smartPauseReminder>;if(ok&&result){const message=`Nu past een pauze van ${adviceDuration(result.durationSeconds)}.`+(result.start<result.end?` Start ten laatste om ${adviceClock(result.end)}.`:'');if('Notification' in window&&Notification.permission==='granted')void showAlert(message,'Goed moment voor een pauze','break-suggest');else if(!document.hidden)toast.info('Goed moment voor een pauze',{description:message})}},[now,s,mutate,replacesLocalPush]);
  const togglePause=useCallback((expected:boolean,allowOutside=false)=>{
   let completed:Log|undefined,mismatch=false,warning:string|null=null;
   const ok=mutate(state=>{
@@ -649,7 +660,7 @@ function App(){
     if(warning)return state;
    }
    const advice=expected?null:nextPause(state,at);
-  const targetSeconds=advice&&at>=advice.start&&at<=advice.end?advice.duration*60:undefined;
+  const targetSeconds=advice&&at>=advice.start&&at<=advice.end?advice.durationSeconds:undefined;
   const next=toggle(state,at,targetSeconds);
    if(expected)completed=next.logs.at(-1);
    return next;
