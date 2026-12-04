@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import { createECDH } from "node:crypto";
+import { createECDH, createHash } from "node:crypto";
 import test from "node:test";
 import { createPushService } from "../server/push-service.js";
 import type { Device, QueueMessage } from "../server/push-service.js";
 
 const origin = "https://polish.jordy.beer";
 const url = origin + "/api/push";
+const testUrl = origin + "/api/push-test";
+const testCode = "synthetic-owner-test-code";
 const baseTime = Date.UTC(2026, 11, 3, 11, 0);
 const p256dh = createECDH("prime256v1").generateKeys().toString("base64url");
 const subscription = {
@@ -24,7 +26,7 @@ const timer = {
 };
 const pause = { ...timer, id: otherId, kind: "pause", dueAt: baseTime + 30_000, expiresAt: baseTime + 60_000 };
 
-function setup() {
+function setup(testEnabled = false) {
   let now = baseTime;
   let nextVersion = 0;
   let unavailable = false;
@@ -35,6 +37,7 @@ function setup() {
   const service = createPushService({
     origin,
     publicKey: p256dh,
+    testAccessHash: testEnabled ? createHash("sha256").update(testCode).digest("hex") : undefined,
     now: () => now,
     store: {
       async get(key) { return structuredClone(records.get(key) ?? null); },
@@ -223,5 +226,95 @@ test("unsubscribing is idempotent and revokes jobs already in the queue", async 
   assert.equal(service.records.size, 0);
   service.goTo(baseTime + 10_000);
   await service.dispatch(job.message);
+  assert.equal(service.delivered.length, 0);
+});
+
+function testPage(service: ReturnType<typeof setup>) {
+  function request(data?: object, cookie?: string, credential?: string, requestOrigin = origin) {
+    return service.handle(new Request(testUrl, {
+      method: data ? 'POST' : 'GET',
+      body: data ? JSON.stringify(data) : undefined,
+      headers: {
+        origin: requestOrigin,
+        'content-type': 'application/json',
+        ...(cookie && { cookie }),
+        ...(credential && { authorization: 'Bearer ' + credential }),
+      },
+    }));
+  }
+  async function login() {
+    const response = await request({ action: 'login', code: testCode });
+    assert.equal(response.status, 200);
+    const cookie = response.headers.get('set-cookie');
+    assert.match(cookie ?? '', /; Secure; HttpOnly; SameSite=Strict/);
+    return cookie!.split(';')[0];
+  }
+  return { request, login };
+}
+
+test('protects the push test page and every test action on the server', async () => {
+  const enabled = setup(true), page = testPage(enabled);
+  const credential = await enabled.subscribe();
+  assert.equal((await testPage(setup()).request()).status, 404);
+  assert.equal((await page.request()).status, 401);
+  assert.equal((await page.request({ action: 'start', mode: 'direct', id }, undefined, credential)).status, 401);
+  assert.equal((await page.request({ action: 'login', code: 'wrong' })).status, 401);
+  assert.equal((await page.request({ action: 'login', code: testCode }, undefined, undefined, 'https://other.example')).status, 403);
+  const cookie = await page.login();
+  assert.equal((await page.request(undefined, cookie)).status, 200);
+  assert.equal((await page.request({ action: 'status' }, cookie)).status, 401);
+  enabled.goTo(baseTime + 8 * 60 * 60_000 + 1);
+  assert.equal((await page.request(undefined, cookie)).status, 401);
+  assert.equal(enabled.delivered.length, 0);
+});
+
+test('traces direct and queued probes without replacing normal timer jobs', async () => {
+  const service = setup(true), page = testPage(service);
+  const credential = await service.subscribe(), cookie = await page.login();
+  await service.sync(credential, 1, [timer]);
+  service.setProviderStatus(429);
+  const direct = await page.request({ action: 'start', mode: 'direct', id: otherId }, cookie, credential);
+  assert.equal(direct.status, 200);
+  const directResult = await direct.json();
+  assert.equal(directResult.status, 'rejected');
+  assert.equal(directResult.providerStatus, 429);
+  assert.equal(service.delivered.length, 1);
+
+  service.goTo(baseTime + 11_000);
+  service.setProviderStatus(201);
+  const probeId = 'c0c53cbc-c843-484b-8a7b-8c23c1f56aee';
+  const start = await page.request({ action: 'start', mode: 'scheduled', id: probeId }, cookie, credential);
+  assert.equal(start.status, 200);
+  const job = await start.json();
+  assert.equal(job.status, 'queued');
+  assert.equal(job.dueAt, baseTime + 71_000);
+  assert.ok(service.records.values().next().value?.value.jobs.some(job => job.id === id));
+  const pending = [...service.queue.values()].find(item => item.dueAt === job.dueAt);
+  assert.ok(pending);
+  service.goTo(pending.dueAt);
+  await service.dispatch(pending.message);
+  await service.dispatch(pending.message);
+  const trace = await (await page.request({ action: 'status' }, cookie, credential)).json();
+  assert.equal(trace.status, 'accepted');
+  assert.equal(trace.providerStatus, 201);
+  assert.equal(trace.dispatchedAt, job.dueAt);
+  assert.equal(service.delivered.filter(p => p.id === probeId).length, 1);
+  assert.equal('subscription' in trace, false);
+});
+
+test('can cancel a scheduled push test and reports expiration without sending it', async () => {
+  const service = setup(true), page = testPage(service);
+  const credential = await service.subscribe(), cookie = await page.login();
+  const start = (id: string) => page.request({ action: 'start', mode: 'scheduled', id }, cookie, credential);
+  const first = await (await start(id)).json();
+  const cancel = await page.request({ action: 'cancel' }, cookie, credential);
+  assert.equal((await cancel.json()).status, 'cancelled');
+  service.goTo(first.dueAt);
+  await service.dispatch([...service.queue.values()][0].message);
+  const second = await (await start(otherId)).json();
+  service.goTo(second.expiresAt);
+  await service.dispatch([...service.queue.values()][1].message);
+  const trace = await (await page.request({ action: 'status' }, cookie, credential)).json();
+  assert.equal(trace.status, 'expired');
   assert.equal(service.delivered.length, 0);
 });

@@ -26,12 +26,7 @@ async function workerSupportsPush(worker:ServiceWorker){
  });
 }
 
-export function useWebPush(state:State, now:number){
- const supported='serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window&&'caches' in window;
- const standalone=('standalone' in navigator&&navigator.standalone===true)||window.matchMedia('(display-mode: standalone)').matches;
- const needsHomeScreen=navigator.userAgent.includes('iPhone')&&!standalone;
- const permissionDenied=supported&&Notification.permission==='denied';
- const device=useMemo(()=>{
+export function browserPushDevice(){
   return new PushDevice({
    storage:{getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value)},
    request:pushRequest,lock,now:Date.now,randomId:()=>crypto.randomUUID(),
@@ -44,7 +39,14 @@ export function useWebPush(state:State, now:number){
      await cache.put(PUSH_ALLOWLIST,new Response(json,{headers:{'Content-Type':'application/json'}}));
    },
   });
- },[]);
+}
+
+export function useWebPush(state:State, now:number){
+ const supported='serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window&&'caches' in window;
+ const standalone=('standalone' in navigator&&navigator.standalone===true)||window.matchMedia('(display-mode: standalone)').matches;
+ const needsHomeScreen=navigator.userAgent.includes('iPhone')&&!standalone;
+ const permissionDenied=supported&&Notification.permission==='denied';
+ const device=useMemo(browserPushDevice,[]);
  const [record,setRecord]=useState(device.snapshot()),[availability,setAvailability]=useState<Availability>('checking');
  const [options,setOptions]=useState<Options|null>(null),[feedback,setFeedback]=useState<Feedback>('off');
  const [busy,setBusy]=useState(false),[message,setMessage]=useState('');
@@ -196,6 +198,7 @@ export function WebPushSettings({push}:{push:ReturnType<typeof useWebPush>}){
    <button type="button" className="smallbtn" onClick={push.disable} disabled={push.busy}>Uitschakelen</button>
   </div>}
   {!push.enabled&&!push.removing&&ready&&<button type="button" className="smallbtn" onClick={push.enable} disabled={push.busy}>Meldingen aanzetten</button>}
+  {globalThis.location?.hostname==='polish.jordy.beer'&&<p><a href="/?pushtest">Pushtest</a></p>}
   {push.message&&<p className="muted settings-feedback" role="status">{push.message}</p>}
  </div>;
 }

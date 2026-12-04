@@ -50,6 +50,7 @@ function initialize(options: NonNullable<typeof config>) {
   const service = createPushService({
     origin: options.origin,
     publicKey: options.vapid.publicKey,
+    testAccessHash: process.env.PUSH_TEST_ACCESS_HASH,
     store: privateDeviceStore(options.blob),
     now: Date.now,
     async enqueue(message, dueAt, expiresAt) {
@@ -73,7 +74,8 @@ function initialize(options: NonNullable<typeof config>) {
         return response.statusCode;
       } catch (error) {
         // Push provider errors may include the private endpoint and response body.
-        return error instanceof WebPushError ? error.statusCode : 503;
+        if (error instanceof WebPushError) return error.statusCode;
+        return { error: error instanceof Error && error.message === "Socket timeout" ? "timeout" : "network" };
       }
     },
   });

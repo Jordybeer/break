@@ -1,14 +1,30 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { DAY_MS, DEVICE_ID, JOB_ID, decodeBase64Url, isRecord, parseJobs, parseSubscription, readJson } from "./push-input.js";
 import type { PushJob, Subscription } from "./push-input.js";
+import { pushTestAccess } from "./push-test-access.js";
 
 const TEST_COOLDOWN_MS = 10_000;
 const TEST_EXPIRY_MS = 45_000;
+const PROBE_DELAY_MS = 60_000;
+const PROBE_WINDOW_MS = 30_000;
 const MAX_CLAIMS_PER_DAY = 100;
 const MAX_ATTEMPTS = 5;
 
 interface StoredJob extends PushJob {
   deliveryId: string;
+}
+
+interface PushProbe {
+  id: string;
+  deliveryId: string;
+  mode: "direct" | "scheduled";
+  status: "queued" | "sending" | "accepted" | "rejected" | "cancelled" | "queue_error";
+  startedAt: number;
+  dueAt: number;
+  expiresAt: number;
+  dispatchedAt?: number;
+  providerStatus?: number;
+  providerError?: "timeout" | "network";
 }
 
 export interface Device {
@@ -18,6 +34,7 @@ export interface Device {
   jobs: StoredJob[];
   claimed: Array<{ id: string; at: number }>;
   lastTestAt: number | null;
+  probe?: PushProbe;
 }
 
 export interface QueueMessage {
@@ -41,10 +58,11 @@ export interface DeviceStore {
 interface Dependencies {
   origin: string;
   publicKey: string;
+  testAccessHash?: string;
   now(): number;
   store: DeviceStore;
   enqueue(message: QueueMessage, dueAt: number, expiresAt: number): Promise<void>;
-  send(subscription: Subscription, payload: PushPayload): Promise<number>;
+  send(subscription: Subscription, payload: PushPayload): Promise<number | { error: "timeout" | "network" }>;
 }
 
 export function pushResponse(body: object, status = 200) {
@@ -84,7 +102,123 @@ function toQueueMessage(value: unknown): QueueMessage | null {
 
 export class JobNotDue extends Error {}
 
-export function createPushService({ origin, publicKey, now, store, enqueue, send }: Dependencies) {
+export function createPushService({ origin, publicKey, testAccessHash, now, store, enqueue, send }: Dependencies) {
+  const access = pushTestAccess(testAccessHash, now);
+
+  function probeResult(probe?: PushProbe) {
+    if (!probe) return pushResponse({ status: "idle" });
+    const { id, mode, dueAt, expiresAt, dispatchedAt, providerStatus, providerError } = probe;
+    const pending = probe.status === "queued" || probe.status === "sending";
+    const status = pending && expiresAt <= now() ? "expired" : probe.status;
+    return pushResponse({ id, mode, status, dueAt, expiresAt, dispatchedAt, providerStatus, providerError });
+  }
+
+  async function changeProbe(deviceId: string, change: (probe: PushProbe) => PushProbe | null) {
+    for (let i = 0; i < MAX_ATTEMPTS; i++) {
+      const current = await store.get(deviceId);
+      if (!current?.value.probe) return null;
+      const probe = change(current.value.probe);
+      if (!probe) return null;
+      if (await store.set(deviceId, { ...current.value, probe }, current.version)) {
+        return { probe, subscription: current.value.subscription };
+      }
+    }
+    throw new Error("Push test update conflict");
+  }
+
+  async function dispatchProbe(deviceId: string, deliveryId: string) {
+    const claimed = await changeProbe(deviceId, probe => {
+      const time = now();
+      if (probe.deliveryId !== deliveryId || probe.status !== "queued" || probe.expiresAt <= time) return null;
+      if (probe.dueAt > time) throw new JobNotDue();
+      return { ...probe, status: "sending", dispatchedAt: time };
+    });
+    if (!claimed) return null;
+    const { probe, subscription } = claimed;
+    let result: Awaited<ReturnType<Dependencies["send"]>>;
+    try {
+      result = probe.expiresAt <= now() ? 408 : await send(subscription, {
+        id: probe.id,
+        title: probe.mode === "direct" ? "break. · directe pushtest" : "break. · geplande pushtest",
+        body: "Dit is een testmelding.",
+        expiresAt: probe.expiresAt,
+      });
+    } catch {
+      result = { error: "network" };
+    }
+    const providerStatus = typeof result === "number" ? result : undefined;
+    const providerError = typeof result === "object" ? result.error : undefined;
+    const status = providerStatus !== undefined && providerStatus >= 200 && providerStatus < 300 ? "accepted" : "rejected";
+    const finished = await changeProbe(deviceId, current =>
+      current.deliveryId === deliveryId ? { ...current, status, providerStatus, providerError } : null,
+    );
+    return finished?.probe ?? null;
+  }
+
+  async function handleProbe(request: Request) {
+    if (!access || new URL(request.url).origin !== origin) return error(404, "not_found");
+    if (request.method === "GET") return access.authorized(request) ? pushResponse({ ok: true }) : error(401, "locked");
+    if (request.method !== "POST") return error(405, "method_not_allowed");
+    if (request.headers.get("origin") !== origin) return error(403, "invalid_origin");
+    const input = await readJson(request);
+    if (!isRecord(input)) return error(400, "invalid_request");
+    if (input.action === "login") {
+      const cookie = access.login(input.code);
+      if (!cookie) return error(401, "locked");
+      const response = pushResponse({ ok: true });
+      response.headers.set("set-cookie", cookie);
+      return response;
+    }
+    if (!access.authorized(request)) return error(401, "locked");
+    if (input.action === "logout") {
+      const response = pushResponse({ ok: true });
+      response.headers.set("set-cookie", access.logout());
+      return response;
+    }
+    const credential = bearer(request);
+    if (!credential) return error(401, "unauthorized");
+    const { deviceId, hash } = credential;
+    for (let i = 0; i < MAX_ATTEMPTS; i++) {
+      const current = await store.get(deviceId);
+      if (!current || !hasCredential(current.value, hash)) return error(410, "unregistered");
+      const device = current.value;
+      const previous = device.probe;
+      const time = now();
+      if (input.action === "status") return probeResult(previous);
+      if (input.action === "cancel") {
+        if (previous?.status !== "queued" || previous.expiresAt <= time) return probeResult(previous);
+        const probe = { ...previous, status: "cancelled" as const };
+        if (await store.set(deviceId, { ...device, probe }, current.version)) return probeResult(probe);
+        continue;
+      }
+      const { id, mode } = input;
+      if (input.action !== "start" || typeof id !== "string" || !JOB_ID.test(id) ||
+          (mode !== "direct" && mode !== "scheduled")) return error(400, "invalid_test");
+      if (previous?.id === id) return probeResult(previous);
+      if (previous && time - previous.startedAt < TEST_COOLDOWN_MS) return error(429, "try_later");
+      if (previous && (previous.status === "queued" || previous.status === "sending") && previous.expiresAt > time) {
+        return error(409, "test_pending");
+      }
+      const dueAt = mode === "direct" ? time : time + PROBE_DELAY_MS;
+      const probe: PushProbe = {
+        id, mode, dueAt, expiresAt: dueAt + PROBE_WINDOW_MS,
+        startedAt: time, deliveryId: randomUUID(), status: "queued",
+      };
+      if (!await store.set(deviceId, { ...device, probe }, current.version)) continue;
+      if (mode === "direct") return probeResult(await dispatchProbe(deviceId, probe.deliveryId) ?? probe);
+      try {
+        await enqueue({ deviceId, jobId: probe.deliveryId }, dueAt, probe.expiresAt);
+        return probeResult(probe);
+      } catch {
+        const failed = await changeProbe(deviceId, active =>
+          active.deliveryId === probe.deliveryId && active.status === "queued" ? { ...active, status: "queue_error" } : null,
+        );
+        return failed ? probeResult(failed.probe) : error(503, "push_unavailable");
+      }
+    }
+    return error(503, "try_again");
+  }
+
   async function subscribe(subscription: Subscription) {
     const deviceId = randomBytes(16).toString("base64url");
     const secret = randomBytes(32);
@@ -109,7 +243,8 @@ export function createPushService({ origin, publicKey, now, store, enqueue, send
 
   async function deliver(deviceId: string, device: Device, payload: PushPayload) {
     if (payload.expiresAt <= now()) return 408;
-    const status = await send(device.subscription, payload);
+    const result = await send(device.subscription, payload);
+    const status = typeof result === "number" ? result : 503;
     if (status === 404 || status === 410) {
       for (let i = 0; i < MAX_ATTEMPTS; i++) {
         const current = await store.get(deviceId);
@@ -182,7 +317,15 @@ export function createPushService({ origin, publicKey, now, store, enqueue, send
   }
 
   async function handle(request: Request) {
-    const correctUrl = new URL(request.url).origin === origin;
+    const url = new URL(request.url);
+    if (url.pathname === "/api/push-test") {
+      try {
+        return await handleProbe(request);
+      } catch {
+        return error(503, "push_unavailable");
+      }
+    }
+    const correctUrl = url.origin === origin;
     if (request.method === "GET") return pushResponse(correctUrl ? { enabled: true, publicKey } : { enabled: false });
     if (request.method !== "POST") return error(405, "method_not_allowed");
     if (!correctUrl || request.headers.get("origin") !== origin) return error(403, "invalid_origin");
@@ -210,6 +353,10 @@ export function createPushService({ origin, publicKey, now, store, enqueue, send
       const current = await store.get(deviceId);
       if (!current) return;
       const device = current.value;
+      if (access && device.probe?.deliveryId === jobId) {
+        await dispatchProbe(deviceId, jobId);
+        return;
+      }
       const job = device.jobs.find((pending) => pending.deliveryId === jobId);
       const time = now();
       if (!job || job.expiresAt <= time) return;

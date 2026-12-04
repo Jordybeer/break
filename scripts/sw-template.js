@@ -32,18 +32,22 @@ self.addEventListener('push',event=>{
      ||(permit.test?message.expiresAt>permit.expiresAt
         :message.expiresAt!==permit.expiresAt||message.title!==permit.title||message.body!==permit.body))return;
   const seen=PUSH_SEEN+message.id;
-  if(await cache.match(seen)||message.expiresAt<=Date.now())return;
+  const previous=await cache.match(seen);
+  if((previous&&previous.headers.get('x-break-probe')!=='display_error')||message.expiresAt<=Date.now())return;
 
   const expiration=String(message.expiresAt);
-  await cache.put(seen,new Response(expiration));
+  const receipt=(status)=>new Response(expiration,{headers:{'x-break-probe':status}});
+  await cache.put(seen,permit.probe?receipt('received'):new Response(expiration));
   try{
    await self.registration.showNotification(message.title,{
     body:message.body,tag:'break-push-'+message.id,icon:'/icon-192.png',renotify:false,
    });
   }catch(error){
-   await cache.delete(seen);
+   if(permit.probe)await cache.put(seen,receipt('display_error'));
+   else await cache.delete(seen);
    throw error;
   }
+  if(permit.probe)await cache.put(seen,receipt('shown'));
   for(const key of await cache.keys()){
    if(!new URL(key.url).pathname.startsWith(PUSH_SEEN))continue;
    const entry=await cache.match(key);

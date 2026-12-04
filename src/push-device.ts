@@ -4,8 +4,9 @@ import type {State} from './model';
 export const PUSH_DEVICE_KEY='break-push-device-v1';
 export const PUSH_CACHE='break-push-v1';
 export const PUSH_ALLOWLIST='/.break-push/allowed';
+export const PUSH_SEEN='/.break-push/seen/';
 
-type Permit = {expiresAt:number;title:string;body:string;test?:false}|{expiresAt:number;test:true};
+type Permit = {expiresAt:number;title:string;body:string;test?:false}|{expiresAt:number;test:true;probe?:true};
 export type PushPermits=Record<string,Permit>;
 type Registration={
  status:'active'|'remove';
@@ -17,6 +18,7 @@ type Registration={
  permits:PushPermits;
  retryAt?:number;
  failures?:number;
+ syncError?:number|'network';
 };
 type DeviceRecord=Registration|{status:'off'};
 
@@ -114,9 +116,9 @@ export class PushDevice {
   this.retry(record);
  }
 
- private retry(record:Registration){
+ private retry(record:Registration,syncError=record.syncError){
   const failures=Math.min((record.failures??0)+1,5);
-  this.save({...record,failures,retryAt:this.env.now()+Math.min(60,5*2**(failures-1))*1000});
+  this.save({...record,failures,syncError,retryAt:this.env.now()+Math.min(60,5*2**(failures-1))*1000});
  }
 
  disable(){
@@ -166,7 +168,7 @@ export class PushDevice {
    this.save(attempt);
    try{
     await this.env.request({action:'sync',revision,jobs},record.credential);
-    this.save({...attempt,sent,failures:undefined,retryAt:undefined});
+    this.save({...attempt,sent,failures:undefined,retryAt:undefined,syncError:undefined});
     return 'ready';
    }catch(error){
     if(error instanceof PushApiError&&error.status===410){
@@ -175,9 +177,22 @@ export class PushDevice {
      await this.remove(removing);
      return 'invalid';
     }
-    this.retry(attempt);
+    this.retry(attempt,error instanceof PushApiError?error.status:'network');
     return 'pending';
    }
+  });
+ }
+
+ allowProbe(id:string){
+  return this.env.lock(async()=>{
+   const record=this.snapshot();
+   if(record?.status!=='active')throw new Error('Meldingen staan uit.');
+   const now=this.env.now();
+   const permits:PushPermits=Object.fromEntries(Object.entries(record.permits).filter(([,permit])=>permit.expiresAt>now));
+   permits[id]={expiresAt:now+120_000,test:true,probe:true};
+   await this.env.permit(permits);
+   this.save({...record,permits});
+   return record.credential;
   });
  }
 

@@ -8,7 +8,7 @@ const id='7cf470e0-488c-4ee9-b541-123456789012', origin='https://example.com';
 const allowed='/.break-push/allowed';
 const now=Number(new Date('2026-12-01T11:00:00Z'));
 
-function worker(){
+function worker(displayError=false){
  const store=new Map<string,Response>();
  const notifications:unknown[]=[];
  let listeners:Record<string,(event:any)=>void>;
@@ -28,13 +28,14 @@ function worker(){
    self:{
     location:{origin},
     addEventListener:(name:string,handler:(event:any)=>void)=>{listeners[name]=handler},
-    registration:{showNotification:async (title:string,options:unknown)=>{notifications.push({title,options})}},
+    registration:{showNotification:async (title:string,options:unknown)=>{if(displayError)throw Error("Synthetic display failure");notifications.push({title,options})}},
    },
   });
  }
  start();
  return {
   start,notifications,
+  receipt:()=>match("/.break-push/seen/"+id),
   permit:(value:Record<string,unknown>)=>store.set(new URL(allowed,origin).href,new Response(JSON.stringify(value))),
   push:(payload:unknown)=>new Promise<void>((resolve,reject)=>listeners.push({
    data:{json:()=>payload},waitUntil:(task:Promise<void>)=>task.then(resolve,reject),
@@ -74,4 +75,17 @@ test('permit exactly the requested short-lived test ID',async()=>{
  await sw.push({...payload,expiresAt:now+120_000});
  await sw.push(payload);
  assert.equal(sw.notifications.length,1);
+});
+
+test('records whether the worker displayed a diagnostic push',async()=>{
+ const payload={id,title:'break. · directe pushtest',body:'Dit is een testmelding.',expiresAt:now+30_000};
+ const permit={[id]:{expiresAt:now+60_000,test:true,probe:true}};
+ const displayed=worker();
+ displayed.permit(permit);
+ await displayed.push(payload);
+ assert.equal((await displayed.receipt())?.headers.get('x-break-probe'),'shown');
+ const rejected=worker(true);
+ rejected.permit(permit);
+ await assert.rejects(rejected.push(payload),/Synthetic display failure/);
+ assert.equal((await rejected.receipt())?.headers.get('x-break-probe'),'display_error');
 });
