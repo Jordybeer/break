@@ -4,6 +4,7 @@ import {motion,AnimatePresence,MotionConfig,useReducedMotion} from 'motion/react
 import {KEY,LIMIT,SESSION,initial,parseState,fmt,signed,datekey,dateOf,clock,localTime,pauseEntryTimes,presets,sum,monthDays,weeksFor,stats,toggle,cycle,bulk,shiftWeek,compensate,dueAlerts,validLog,budgetSummary,timerStatus,workdayStatus,workMinutes,plannedWorkday,absenceLabel,setAbsence,leavePeriodDays,weekPreset,shiftTimes,isPaidFree,isZotteSunday,weekWorkKeys,effectiveAbsence,isDormantSaturday,effectiveShiftTimes,effectiveDayLimit,timeAt,hasEndOverride,setShiftEnd,notificationPrefs,ALERT_LEADS,SHIFT_LEADS,alertTitle,dueShiftReminder,currentPauseAlert,lunchTimes,setLunch,zotteFreeDay,setZotteFreeDay,setOfficeDays,freeDayChangeDate,wholeWeek,weekAction,applyWeekAction,restoreClearedDays,type ClearedDays,type NotificationPrefs,type Absence,type State,type Log,type Shift} from './model';
 import {BACKUP_KEY,persistChange,showAlert,prepareOffline,mergeBackup} from './reliability';
 import {useWebPush,WebPushSettings} from './web-push';
+import type {PauseChartActions} from './pause-chart';
 import {Drawer} from '@base-ui/react/drawer';
 import NumberFlow from '@number-flow/react';
 import {Toaster,toast} from 'sonner';
@@ -347,7 +348,9 @@ function InsightsDisclosure({id,title,open,onToggle,children}:{
 function Insights({s,now,onEdit}:{s:State;now:number;onEdit:(x:Log)=>void}){
  const currentDate=new Date(now),today=datekey(currentDate);
  const [month,setMonth]=useState(()=>new Date(currentDate.getFullYear(),currentDate.getMonth(),1));
- const [week,setWeek]=useState(()=>({start:wholeWeek(today)[0],direction:0}));
+ const [firstWeek]=useState(()=>wholeWeek(today)[0]);
+ const [week,setWeek]=useState(0);
+ const weekChart=useRef<PauseChartActions>(null);
  const [weekday,setWeekday]=useState(()=>(dateOf(today).getDay()+6)%7);
  const [panel,setPanel]=useState<InsightsPanel|null>(null);
  const [horizon,setHorizon]=useState(4);
@@ -356,31 +359,36 @@ function Insights({s,now,onEdit}:{s:State;now:number;onEdit:(x:Log)=>void}){
  const averageLimit=(days:string[])=>days.length?days.reduce((total,day)=>total+(dayLimits.get(day)??LIMIT),0)/days.length:LIMIT;
  const target=compensate(st.balance,n,averageLimit(st.future.slice(0,n)));
  const trend=useMemo(()=>pauseTrend(s,today,false),[s,today]);
- const chartData=wholeWeek(week.start).map(day=>({day,seconds:sum(s,day,now,false)}));
+ const getWeek=useCallback((index:number)=>{
+  const monday=dateOf(firstWeek);
+  monday.setDate(monday.getDate()+7*index);
+  const data=wholeWeek(datekey(monday)).map(day=>({day,seconds:sum(s,day,0,false)}));
+  return {data,limit:effectiveDayLimit(s,data[weekday].day)};
+ },[firstWeek,s,weekday]);
+ const {data:chartData,limit:chartLimit}=useMemo(()=>getWeek(week),[getWeek,week]);
  const {day:selectedDay,seconds:selectedSeconds}=chartData[weekday];
- const chartLimit=effectiveDayLimit(s,selectedDay);
  const worked=selectedDay<=today&&(selectedSeconds>0||plannedWorkday(s,selectedDay)||s.active?.day===selectedDay);
  const selectedMinutes=Math.floor(selectedSeconds/60),leftoverSeconds=Math.floor(selectedSeconds%60);
  const selectedDuration=leftoverSeconds?`${selectedMinutes} min ${leftoverSeconds} sec`:`${selectedMinutes} min`;
  const group=(t:number)=>{const ds=st.past.filter(k=>s.days[k]?.s===t);return ds.length?fmt(ds.reduce((a,k)=>a+sum(s,k,now),0)/ds.length):'—'};
  const historyDays=st.days.filter(day=>s.logs.some(log=>log.day===day)).reverse();
  const dayLabel=(day:string)=>dateOf(day).toLocaleDateString('nl-BE',{weekday:'short',day:'numeric',month:'short'});
- const onMoveWeek=(direction:number)=>setWeek(current=>{
-  const next=dateOf(current.start);next.setDate(next.getDate()+7*direction);
-  return {start:datekey(next),direction};
- });
+ const onMoveWeek=(direction:-1|1)=>{
+  if(weekChart.current)weekChart.current.moveWeek(direction);
+  else setWeek(current=>current+direction);
+ };
  const onMoveMonth=(direction:number)=>setMonth(current=>new Date(current.getFullYear(),current.getMonth()+direction,1));
  const onToggle=(next:InsightsPanel)=>setPanel(value=>value===next?null:next);
  return <>
   <section className="surface insights-chart" aria-label="Pauzes per week">
    <div className="insights-week">
     <button type="button" className="iconbtn" aria-label="Vorige week" onClick={()=>onMoveWeek(-1)}><Icon name="left"/></button>
-    <h2 aria-live="polite">{weekLabel(week.start,chartData[6].day,today)}</h2>
+    <h2 aria-live="polite">{weekLabel(chartData[0].day,chartData[6].day,today)}</h2>
     <button type="button" className="iconbtn" aria-label="Volgende week" onClick={()=>onMoveWeek(1)}><Icon name="right"/></button>
    </div>
    <Suspense fallback={<div className="pause-chart-viewport" aria-hidden="true"/>}>
-    <PauseChart data={chartData} selected={weekday} onSelect={setWeekday} limit={chartLimit}
-     direction={week.direction} onMoveWeek={onMoveWeek}/>
+    <PauseChart ref={weekChart} week={week} getWeek={getWeek} selected={weekday}
+     onSelect={setWeekday} onMoveWeek={setWeek}/>
    </Suspense>
    <div className="insights-day" role="status">
     <span>{dayLabel(selectedDay)}<strong>{worked?selectedDuration+' gepauzeerd':'Nog niet gewerkt'}</strong></span>

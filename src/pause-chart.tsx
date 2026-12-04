@@ -18,13 +18,17 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-import {useRef,type CSSProperties,type PointerEvent} from 'react';
-import {motion,useReducedMotion} from 'motion/react';
+import {useEffect,useImperativeHandle,useMemo,useRef,useState,type CSSProperties,type PointerEvent,type Ref} from 'react';
+import {animate,motion,useMotionValue,useMotionValueEvent,useReducedMotion,useTransform} from 'motion/react';
 import {Bar,BarChart,CartesianGrid,Rectangle,ReferenceDot,ReferenceLine,ResponsiveContainer,XAxis,YAxis} from 'recharts';
 import {dateOf} from './model';
 
 type ChartDay={day:string;seconds:number};
-type Gesture={id:number;x:number;y:number};
+type WeekData={data:ChartDay[];limit:number};
+type Direction=-1|1;
+type Gesture={id:number;x:number;y:number;width:number;origin:number;axis?:'horizontal'|'vertical'};
+export type PauseChartActions={moveWeek:(direction:Direction)=>void};
+
 const yAxisWidth=34;
 const rightMargin=4;
 const tapTolerance=8;
@@ -35,46 +39,18 @@ const chartStyle={
  '--chart-right-margin':rightMargin+'px',
 } as CSSProperties;
 
-export default function PauseChart({data,selected,onSelect,limit,direction,onMoveWeek}:{
- data:ChartDay[];selected:number;onSelect:(weekday:number)=>void;limit:number;direction:number;onMoveWeek:(direction:number)=>void;
+const axisMax=(data:ChartDay[])=>Math.ceil(Math.max(40*60,...data.map(({seconds})=>seconds))/600)*600;
+
+function WeekSlide({week,getWeek,selected,active,onSelect,onTap}:{
+ week:number;getWeek:(week:number)=>WeekData;selected:number;active:boolean;onSelect:(weekday:number)=>void;
+ onTap:(weekday:number,event:PointerEvent<HTMLButtonElement>)=>void;
 }){
- const gesture=useRef<Gesture|null>(null);
- const suppressTap=useRef(false);
- const reduced=useReducedMotion();
- const chartMax=Math.ceil(Math.max(40*60,...data.map(({seconds})=>seconds))/600)*600;
+ const {data,limit}=useMemo(()=>getWeek(week),[getWeek,week]);
+ const chartMax=axisMax(data);
  const selectedEntry=data[selected];
 
- function startGesture(event:PointerEvent){
-  if(!event.isPrimary||event.button!==0){
-   gesture.current=null;
-   suppressTap.current=true;
-   return;
-  }
-  suppressTap.current=false;
-  gesture.current={id:event.pointerId,x:event.clientX,y:event.clientY};
- }
- function moveGesture(event:PointerEvent){
-  const start=gesture.current;
-  if(start?.id===event.pointerId&&Math.hypot(event.clientX-start.x,event.clientY-start.y)>tapTolerance) suppressTap.current=true;
- }
- function endGesture(event:PointerEvent){
-  const start=gesture.current;
-  if(start?.id!==event.pointerId)return;
-  moveGesture(event);
-  gesture.current=null;
-  const horizontal=event.clientX-start.x,vertical=event.clientY-start.y;
-  if(Math.abs(horizontal)>=swipeDistance&&Math.abs(horizontal)>Math.abs(vertical)*1.4)onMoveWeek(horizontal<0?1:-1);
- }
-
- return <div className="pause-chart-viewport" style={chartStyle}
-  onPointerDown={startGesture} onPointerMove={moveGesture} onPointerUp={endGesture}
-  onPointerCancel={()=>{gesture.current=null;suppressTap.current=true}}
-  onClickCapture={event=>{if(suppressTap.current&&event.detail>0)event.stopPropagation()}}>
-  <motion.div key={data[0].day} className="pause-chart" data-slot="chart"
-   initial={direction&&!reduced?{x:direction*24,opacity:.75}:false}
-   animate={{x:0,opacity:1}} transition={{duration:reduced?0:.18,ease:[.2,.7,.25,1]}}>
+ return <div className="pause-chart" data-slot="chart" style={{left:week*100+'%'}} inert={!active} aria-hidden={!active}>
    <div className="pause-chart-drawing" aria-hidden="true">
-    <span className="pause-chart-unit">min</span>
     <ResponsiveContainer initialDimension={{width:320,height:150}}>
      <BarChart data={data} accessibilityLayer={false} barCategoryGap="32%" margin={{top:22,right:rightMargin,bottom:0,left:0}}>
       <CartesianGrid vertical={false} stroke="var(--line)"/>
@@ -82,8 +58,7 @@ export default function PauseChart({data,selected,onSelect,limit,direction,onMov
        tick={{fill:'var(--muted)',fontSize:12}} tickLine={false} tickMargin={7} height={26} interval={0}
        axisLine={{stroke:'var(--line)'}}/>
       <YAxis type="number" domain={[0,chartMax]} ticks={[0,chartMax/2,chartMax]}
-       tickFormatter={(seconds:number)=>String(seconds/60)}
-       width={yAxisWidth} tick={{fill:'var(--muted)',fontSize:12}} axisLine={false} tickLine={false}/>
+       width={0} tick={false} axisLine={false} tickLine={false}/>
       <ReferenceLine y={limit} stroke="var(--control-border)" strokeDasharray="3 3"/>
       <Bar dataKey="seconds" isAnimationActive={false} maxBarSize={34}
        shape={({x,y,width,height,originalDataIndex})=>{
@@ -98,9 +73,117 @@ export default function PauseChart({data,selected,onSelect,limit,direction,onMov
     </ResponsiveContainer>
    </div>
    <div className="pause-chart-columns" role="group" aria-label="Kies een dag">
+    <div className="pause-chart-selection" aria-hidden="true" style={{transform:'translateX('+selected*100+'%)'}}/>
     {data.map(({day},weekday)=><button key={day} type="button" aria-pressed={weekday===selected}
-     aria-label={fullDate.format(dateOf(day))} onClick={()=>onSelect(weekday)}/>)}
+     aria-label={fullDate.format(dateOf(day))} onPointerUp={event=>onTap(weekday,event)} onClick={()=>onSelect(weekday)}/>)}
    </div>
-  </motion.div>
+ </div>;
+}
+
+export default function PauseChart({ref,week,getWeek,selected,onSelect,onMoveWeek}:{
+ ref:Ref<PauseChartActions>;week:number;getWeek:(week:number)=>WeekData;selected:number;
+ onSelect:(weekday:number)=>void;onMoveWeek:(week:number)=>void;
+}){
+ const reduced=useReducedMotion();
+ const position=useMotionValue(week);
+ const x=useTransform(position,value=>-value*100+'%');
+ const destination=useRef(week);
+ const gesture=useRef<Gesture|null>(null);
+ const suppressTap=useRef(false);
+ const centre=useRef(week);
+ const [visibleWeek,setVisibleWeek]=useState(week);
+
+ // Keep the weeks next to the physical position mounted, even when rapid controls
+ // have already requested a destination further away.
+ useMotionValueEvent(position,'change',value=>{
+  const nearest=Math.round(value);
+  if(nearest===centre.current)return;
+  centre.current=nearest;
+  setVisibleWeek(nearest);
+ });
+ useEffect(()=>{
+  if(reduced)position.jump(destination.current);
+  return ()=>position.stop();
+ },[position,reduced]);
+
+ function settle(){
+  const target=destination.current;
+  const distance=Math.abs(target-position.get());
+  if(reduced||distance<.001)position.jump(target);
+  else animate(position,target,{duration:.14+.08*Math.min(distance,1.5),ease:[.2,.7,.25,1]});
+ }
+ function moveWeek(direction:Direction){
+  const next=destination.current+direction;
+  destination.current=next;
+  onMoveWeek(next);
+  settle();
+ }
+ useImperativeHandle(ref,()=>({moveWeek}));
+
+ function startGesture(event:PointerEvent<HTMLDivElement>){
+  if(!event.isPrimary||event.button!==0)return;
+  suppressTap.current=false;
+  gesture.current={
+   id:event.pointerId,x:event.clientX,y:event.clientY,width:event.currentTarget.clientWidth-yAxisWidth,origin:position.get(),
+  };
+ }
+ function moveGesture(event:PointerEvent<HTMLDivElement>){
+  const start=gesture.current;
+  if(start?.id!==event.pointerId)return;
+  const horizontal=event.clientX-start.x,vertical=event.clientY-start.y;
+  if(Math.hypot(horizontal,vertical)>tapTolerance)suppressTap.current=true;
+  if(!start.axis&&suppressTap.current){
+   if(Math.abs(horizontal)>Math.abs(vertical)*1.4){
+    start.axis='horizontal';
+    start.origin=position.get();
+    position.stop();
+    event.currentTarget.setPointerCapture(event.pointerId);
+   }else if(Math.abs(vertical)>=Math.abs(horizontal))start.axis='vertical';
+  }
+  if(start.axis==='horizontal'&&!reduced){
+   const distance=horizontal/Math.max(1,start.width);
+   position.set(start.origin-Math.max(-1,Math.min(1,distance)));
+  }
+ }
+ function tapDay(weekday:number,event:PointerEvent<HTMLButtonElement>){
+  const start=gesture.current;
+  if(event.pointerType!=='touch'||start?.id!==event.pointerId||suppressTap.current)return;
+  if(Math.hypot(event.clientX-start.x,event.clientY-start.y)>tapTolerance)return;
+  // A tap just after a swipe can arrive without a native click.
+  suppressTap.current=true;
+  onSelect(weekday);
+ }
+ function endGesture(event:PointerEvent<HTMLDivElement>,cancelled=false){
+  const start=gesture.current;
+  if(start?.id!==event.pointerId)return;
+  gesture.current=null;
+  const horizontal=event.clientX-start.x,vertical=event.clientY-start.y;
+  if(cancelled||Math.hypot(horizontal,vertical)>tapTolerance)suppressTap.current=true;
+  if(start.axis!=='vertical'&&!cancelled&&Math.abs(horizontal)>=swipeDistance&&Math.abs(horizontal)>Math.abs(vertical)*1.4){
+   moveWeek(horizontal<0?1:-1);
+  }else if(start.axis==='horizontal')settle();
+ }
+
+ const chartMax=useMemo(()=>axisMax(getWeek(week).data),[getWeek,week]);
+ const slides=[...new Set([visibleWeek-1,visibleWeek,visibleWeek+1,week])].sort((a,b)=>a-b);
+ return <div className="pause-chart-viewport" style={chartStyle}
+  onPointerDown={startGesture} onPointerMove={moveGesture} onPointerUp={endGesture}
+  onPointerCancel={event=>endGesture(event,true)}
+  onLostPointerCapture={event=>{
+   // Touch initially belongs to the column button, then transfers to the viewport.
+   if(event.target===event.currentTarget)endGesture(event,true);
+  }}
+  onPointerLeave={event=>{if(!event.currentTarget.hasPointerCapture(event.pointerId))endGesture(event,true)}}
+  onClickCapture={event=>{if(suppressTap.current&&event.detail>0)event.stopPropagation()}}>
+  <div className="pause-chart-axis" aria-hidden="true">
+   <span className="pause-chart-unit">min</span>
+   <div className="pause-chart-ticks"><span>{chartMax/60}</span><span>{chartMax/120}</span><span>0</span></div>
+  </div>
+  <div className="pause-chart-plot">
+   <motion.div className="pause-chart-track" style={{x}}>
+    {slides.map(index=><WeekSlide key={index} week={index} getWeek={getWeek} selected={selected}
+     onSelect={onSelect} onTap={tapDay} active={week===index}/>)}
+   </motion.div>
+  </div>
  </div>;
 }

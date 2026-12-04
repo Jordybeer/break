@@ -280,14 +280,23 @@ main.today-page{--today-gap:8px;padding-top:calc(7px + env(safe-area-inset-top))
 .insights-week .iconbtn:hover,.insights-month .monthbar .iconbtn:hover{background:var(--tap)}
 .insights-month .monthbar{margin-bottom:6px}
 .insights-month .monthbar h2{font-size:1rem}
-.pause-chart-viewport{height:clamp(8rem,28dvh,13rem);min-width:0;touch-action:pan-y pinch-zoom;overflow:clip}
-.pause-chart{height:100%;position:relative;--color-selected:var(--indicator);--color-pause:color-mix(in srgb,var(--color-selected) var(--insights-bar-strength,66%),var(--paper))}
+.pause-chart-viewport{position:relative;height:clamp(8rem,28dvh,13rem);min-width:0;touch-action:pan-y pinch-zoom;overflow:clip}
+.pause-chart-plot{position:absolute;inset:0 0 0 var(--chart-axis-width);overflow:clip}
+.pause-chart-track{position:absolute;inset:0}
+.pause-chart{position:absolute;inset-block:0;width:100%;--color-selected:var(--indicator);--color-pause:color-mix(in srgb,var(--color-selected) var(--insights-bar-strength,66%),var(--paper))}
 @media(prefers-color-scheme:dark){.pause-chart{--insights-bar-strength:60%}}
 .pause-chart-drawing{position:absolute;inset:0;pointer-events:none}
-.pause-chart-unit{position:absolute;top:0;left:0;font-size:.75rem;color:var(--muted)}
-.pause-chart-columns{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));position:absolute;inset:0 var(--chart-right-margin) 0 var(--chart-axis-width)}
+.pause-chart-axis{position:absolute;inset:0 auto 0 0;width:var(--chart-axis-width);font-size:12px;color:var(--muted);pointer-events:none}
+.pause-chart-unit{position:absolute;top:0;left:0;font-size:.75rem}
+.pause-chart-ticks{position:absolute;inset:22px 8px 26px 0;text-align:right}
+.pause-chart-ticks span{position:absolute;top:0;right:0;transform:translateY(-50%)}
+.pause-chart-ticks span:nth-child(2){top:50%}
+.pause-chart-ticks span:last-child{top:100%}
+.pause-chart-columns{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));position:absolute;inset:0 var(--chart-right-margin) 0 0}
 .pause-chart-columns button{padding:0;min-width:0;border-radius:6px;transform:none}
-.pause-chart-columns button[aria-pressed=true]{background:color-mix(in srgb,var(--color-selected) 8%,transparent)}
+.pause-chart-selection{position:absolute;inset:0 auto 0 0;width:calc(100% / 7);border-radius:6px;pointer-events:none;background:color-mix(in srgb,var(--color-selected) 8%,transparent);transition:transform .18s cubic-bezier(.2,.7,.25,1)}
+.pause-chart-drawing [data-day]{transition:fill .15s ease-out}
+@media(prefers-reduced-motion:reduce){.pause-chart-selection,.pause-chart-drawing [data-day]{transition:none}}
 .pause-chart-columns button:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
 .insights-day{display:flex;align-items:end;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;margin-top:6px;font-size:.875rem;color:var(--muted);line-height:1.32;overflow-wrap:anywhere}
 .insights-day strong{display:block;color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
