@@ -1,1 +1,3 @@
-export { push as default } from '../server/push-runtime.js';
+import { pushTest } from "../server/push-runtime.js";
+
+export default { fetch: pushTest };

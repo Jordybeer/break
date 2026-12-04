@@ -105,6 +105,12 @@ export async function push(request: Request) {
     : pushResponse({ error: "push_unavailable" }, 503);
 }
 
+export async function pushTest(request: Request) {
+  return runtime
+    ? runtime.service.handle(request)
+    : pushResponse({ error: "not_found" }, 404);
+}
+
 export async function consumePush(request: Request) {
   if (!runtime || request.method !== "POST" ||
       request.headers.get("ce-type") !== CLOUD_EVENT_TYPE_V2BETA ||
