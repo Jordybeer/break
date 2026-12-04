@@ -47,11 +47,11 @@ export function pushCandidates(state:State, now:number):Candidate[]{
  const candidates:Candidate[]=[];
  const advice=prefs.smart===false?null:nextPause(state,Math.max(now,start));
  const previous=state.smartNotice;
- if(advice&&!(previous?.day===day&&(previous.anchor===advice.anchor||advice.start-previous.at<60*MINUTE))){
-  const expiresAt=Math.min(advice.end+1000,advice.start+2*MINUTE);
+ if(advice&&!(previous?.day===day&&(previous.anchor===advice.anchor||advice.reminderStart-previous.at<60*MINUTE))){
+  const expiresAt=Math.min(advice.end+1000,advice.reminderStart+2*MINUTE);
   // A single instant is still useful in Vandaag, but too brief for background delivery.
-  if(expiresAt-advice.start>=5_000)candidates.push({
-   key:`pause:${day}:${advice.anchor}`,kind:'pause',dueAt:advice.start,expiresAt,
+  if(expiresAt-advice.reminderStart>=5_000)candidates.push({
+   key:`pause:${day}:${advice.anchor}`,kind:'pause',dueAt:advice.reminderStart,expiresAt,
    title:'Goed moment voor een pauze',body:`Nu past een pauze van ${advice.duration} min.`,
   });
  }

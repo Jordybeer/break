@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {initial, setLunch, setShiftEnd, toggle, type State} from '../src/model';
+import {nextPause} from '../src/pause-advice';
 import {pushCandidates, materializePushJobs} from '../src/push-schedule';
 import {PushApiError,PushDevice,PUSH_DEVICE_KEY,type PushPermits} from '../src/push-device';
 
@@ -76,6 +77,19 @@ test('schedule the selected lead before an accepted eight-minute goal and retain
  const short=toggle({...planned,notificationPrefs:state.notificationPrefs},now,480);
  assert.equal(pushCandidates(short,now)[0].dueAt-now,390000);
  assert.equal(pushCandidates(short,now)[0].title,'Bijna aan je pauzelimiet');
+});
+
+test('the six-minute break that still fits before lunch warns after five and a half minutes',()=>{
+ const now=at('11:24');
+ const state=setLunch({...initial(),days:{[day]:{s:1,shift:'early'}},
+  logs:[{id:'prior',day,start:at('09:39'),end:at('09:46')+34000}],
+  notificationPrefs:{leads:[30],session:false,budget:false,shiftLead:0},
+ },day,'12:00');
+ const advice=nextPause(state,now)!;
+ assert.equal(advice.duration,6);
+ const active=toggle(state,now,advice.duration*60);
+ const {jobs}=materializePushJobs(pushCandidates(active,now),{},now,ids());
+ assert.deepEqual(jobs.map(({dueAt,expiresAt})=>[dueAt-now,expiresAt-now]),[[330000,360000]]);
 });
 
 function fakeDevice(){

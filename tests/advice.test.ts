@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {initial,type State,setAbsence,setLunch,setShiftEnd,LIMIT} from '../src/model';
-import {nextPause,pauseAdvice,pauseTrend} from '../src/pause-advice';
+import {initial,type State,setAbsence,setLunch,setShiftEnd,effectiveDayLimit,LIMIT} from '../src/model';
+import {gapPreference,legalPauseWindows,nextPause,pauseAdvice,pauseTrend} from '../src/pause-advice';
 const day='2026-12-01', at=(clock:string)=>new Date(day+'T'+clock+':00').getTime();
 const base:State={...initial(),days:{[day]:{s:1,shift:'day'}}};
 function history(minutes:number[],older:number[]=[]) {
@@ -26,22 +26,27 @@ test('an optional duration split respects the seven minutes left on a half day',
 });
 
 test('prefer a full break ending at least 45 minutes before lunch when the usual interval allows it',()=>{
- assert.deepEqual(nextPause(earlyShift,at('10:45')),{
-  day,anchor:at('09:38'),start:at('11:00'),end:at('11:08'),duration:7,
- });
+ const a=nextPause(earlyShift,at('10:45'))!;
+ assert.equal(a.duration,7);
+ assert.equal(a.preferredStart,at('11:05'));
+ assert.ok(a.preferredStart+a.duration*60000<=at('11:15'));
+ assert.equal(a.end,at('11:23'));
 });
 
-test('keep the usual suggestion after the preferred pre-lunch start times pass',()=>{
- assert.deepEqual(nextPause(earlyShift,at('11:08')+1000),{
-  day,anchor:at('09:38'),start:at('11:00'),end:at('11:20'),duration:7,
- });
+test('keep the full break available after the soft pre-lunch preference passes',()=>{
+ const a=nextPause(earlyShift,at('11:08')+1000)!;
+ assert.equal(a.duration,7);
+ assert.ok(a.start<=at('11:08')+1000);
+ assert.equal(a.end,at('11:23'));
 });
 
-test('keep the usual suggestion when no full break fits 45 minutes before lunch',()=>{
+test('keep a useful recommendation when the soft lunch margin is outside the usual interval',()=>{
  const later={...earlyShift,logs:[{id:'last',day,start:at('09:40'),end:at('09:48')}]};
- assert.deepEqual(nextPause(later,at('10:45')),{
-  day,anchor:at('09:48'),start:at('11:10'),end:at('11:23'),duration:7,
- });
+ const a=nextPause(later,at('10:45'))!;
+ assert.equal(a.start,at('10:33'));
+ assert.equal(a.preferredStart,at('11:15'));
+ assert.equal(a.end,at('11:23'));
+ assert.equal(a.duration,7);
 });
 
 const lateShift = setLunch(setShiftEnd({
@@ -55,9 +60,11 @@ const lateShift = setLunch(setShiftEnd({
 },day,'22:30'),day,'18:00');
 
 test('a late preferred interval still allows one earlier break within the 05:50 budget',()=>{
- assert.deepEqual(nextPause(lateShift,at('20:31')),{
-  day,anchor:at('20:30')+51000,start:at('21:45'),end:at('21:55'),duration:5,
- });
+ const a=nextPause(lateShift,at('20:31'))!;
+ assert.equal(a.start,at('21:15')+51000);
+ assert.equal(a.preferredStart,at('21:50'));
+ assert.equal(a.end,at('21:55'));
+ assert.equal(a.duration,5);
 });
 
 test('late advice shortens a break to the time left before the shift buffer',()=>{
@@ -73,4 +80,89 @@ test('an earlier break still needs 45 minutes since the previous pause',()=>{
   {id:'last',day,start:at('21:06'),end:at('21:15')+51000},
  ]};
  assert.equal(nextPause(later,at('21:16')),null);
+});
+
+const workday=setLunch({...base,days:{[day]:{s:1,shift:'early'}}},day,'12:00');
+const afterFirst={...workday,logs:[{id:'first-eight',day,start:at('09:39'),end:at('09:46')+34000}]};
+
+test('after a real break, the feasible window is wider than the recommendation',()=>{
+ const a=nextPause(afterFirst,at('10:41'))!;
+ assert.equal(a.duration,8);
+ assert.equal(a.start,at('10:31')+34000);
+ assert.equal(a.preferredStart,at('11:15'));
+ assert.equal(a.end,at('11:22'));
+ const missed=nextPause(afterFirst,at('11:21'))!;
+ assert.equal(missed.duration,8);
+ assert.equal(missed.end,at('11:22'));
+});
+
+test('offer the shorter break that fits before lunch before jumping to a later window',()=>{
+ for(const [now,minutes] of [['11:24',6],['11:28',2]] as const){
+  const a=nextPause(afterFirst,at(now))!;
+  assert.equal(a.duration,minutes);
+  assert.ok(a.start<=at(now));
+  assert.equal(a.end,at(now));
+ }
+ const a=nextPause(afterFirst,at('11:29'))!;
+ assert.equal(a.start,at('13:00'));
+ assert.equal(a.duration,8);
+});
+
+test('lunch resets the preference clock and the 30-minute lunch buffer defines availability',()=>{
+ for(const now of ['11:34','13:00']){
+  const a=nextPause(afterFirst,at(now))!;
+  assert.equal(a.start,at('13:00'));
+  assert.equal(a.preferredStart,at('14:00'));
+  assert.equal(a.end,at('15:52'));
+ }
+ const changed=nextPause(setLunch(afterFirst,day,'12:25'),at('13:00'))!;
+ assert.equal(changed.start,at('13:25'));
+ assert.equal(changed.preferredStart,at('14:25'));
+});
+
+test('prefer the typical recorded day over an unusual but valid duration',()=>{
+ const t=pauseTrend(history([5,5,5,5,10]),day);
+ assert.equal(t.preference,5);
+ assert.equal(t.samples,10);
+ assert.equal(t.learned,true);
+});
+
+
+test('learn a robust working gap without learning from the time spanning lunch',()=>{
+ let s=workday;
+ for(const d of ['2026-11-23','2026-11-24','2026-11-25','2026-11-26','2026-11-27']){
+  const time=(clock:string)=>new Date(d+'T'+clock+':00').getTime();
+  s=setLunch({...s,days:{...s.days,[d]:{s:1,shift:'early'}},logs:[...s.logs,
+   {id:d+'-a',day:d,start:time('09:00'),end:time('09:05')},
+   {id:d+'-b',day:d,start:time('10:05'),end:time('10:10')},
+   {id:d+'-c',day:d,start:time('13:00'),end:time('13:05')},
+  ]},d,'12:00');
+ }
+ assert.equal(gapPreference(workday,day),90);
+ assert.equal(gapPreference(s,day),60);
+ assert.equal(nextPause(s,at('13:00'))?.preferredStart,at('13:30'));
+});
+
+test('a short day floors 7:03 to seven useful minutes, and under two minutes gets no proposal',()=>{
+ const half=setShiftEnd({...workday,logs:[{id:'half',day,start:at('09:30'),end:at('09:38')-3000}]},day,'12:30');
+ assert.equal(effectiveDayLimit(half,day),900);
+ assert.equal(nextPause(half,at('10:45'))?.duration,7);
+ assert.equal(nextPause(half,at('10:45'))?.end,at('11:23'));
+ const almostEmpty={...workday,logs:[{id:'used',day,start:at('09:00'),end:at('09:28')+1000}]};
+ assert.equal(nextPause(almostEmpty,at('10:45')),null);
+});
+
+test('every recommendation on early, normal and late shifts fits its full hard interval',()=>{
+ for(const [shift,lunch] of [['early','12:00'],['day','12:30'],['late','18:00']] as const){
+  const state=setLunch({...base,days:{[day]:{s:1,shift}}},day,lunch);
+  for(let now=at('07:30');now<=at('22:00');now+=3*60000){
+   const a=nextPause(state,now);
+   if(!a)continue;
+   assert.ok(a.duration>=2&&a.duration<=10);
+   assert.ok(Math.max(a.start,now)<=a.end);
+   assert.ok(a.start<=a.preferredStart&&a.preferredStart<=a.end);
+   assert.ok(a.start<=a.reminderStart&&a.reminderStart<=a.preferredStart);
+   assert.ok(legalPauseWindows(state,day).some(([opens,closes])=>a.start>=opens&&a.end+a.duration*60000===closes));
+  }
+ }
 });

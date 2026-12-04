@@ -200,3 +200,32 @@ test('Vandaag describes the suggested time and keeps the free-start limit distin
   await free.clock.setFixedTime(at('10:10:00'));
   await free.locator('.timer-caption').getByText('10 minuten bereikt', { exact: true }).waitFor();
 });
+
+test('Vandaag shows availability separately from preference and starts a six-minute break before lunch', async t => {
+  const page = await open(t, { width: 320, theme: 'dark' });
+  await page.evaluate(({ day, logStart, logEnd }) => {
+    const state = JSON.parse(localStorage.getItem('break-local-v1'));
+    state.days[day].shift = 'early';
+    state.lunches[day] = '12:00';
+    state.logs = [{ id: 'first-break', day, start: logStart, end: logEnd }];
+    localStorage.setItem('break-local-v1', JSON.stringify(state));
+  }, { day, logStart: at('09:39:00'), logEnd: at('09:46:34') });
+  await page.reload();
+  const messages = [
+    ['10:41:00', 'Nu past een pauze van 8 min · liefst rond 11:15'],
+    ['11:21:00', 'Nu past een pauze van 8 min · start uiterlijk 11:22'],
+    ['11:34:00', 'Vanaf 13:00 past een pauze van 8 min · liefst rond 14:00'],
+    ['13:00:00', 'Nu past een pauze van 8 min · liefst rond 14:00'],
+    ['11:24:00', 'Nu past een pauze van 6 min'],
+  ];
+  for (const [clock, text] of messages) {
+    await page.clock.setFixedTime(at(clock));
+    await page.locator('.hero-hint').getByText(text, { exact: true }).waitFor();
+  }
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  await button(page, 'Start pauze').click();
+  await button(page, 'Stop pauze').waitFor();
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('break-local-v1')).active.targetSeconds), 360);
+  await page.clock.setFixedTime(at('11:29:30'));
+  await page.locator('.compact-hero').getByRole('status').getByText('Nog 30 sec.', { exact: true }).waitFor();
+});

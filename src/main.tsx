@@ -91,10 +91,16 @@ function Today({s,now,onEdit,onPlan,onHistory,onLunch,onPause,alert,mutate}:{s:S
  if(targetLeft!==null&&status.urgent&&(targetReached||status.left<targetLeft)){
   hint=status.over?limitReached:`Nog ${shortDuration(status.displayLeft)} tot je pauzelimiet`;
  }else if(!a&&advice){
-  const duration=advice.duration+' min';
-  if(now>=advice.start)hint=`Nu past een pauze van ${duration}`;
-  else if(advice.start===advice.end)hint=`Om ${shortClock(advice.start)} heb je tijd voor ${lastPauseEnd===null?'':'nog eens '}${advice.duration} minuten.`;
-  else hint=`Een pauze van ${duration} past als je start tussen ${shortClock(advice.start)} en ${shortClock(advice.end)}`;
+  const duration=advice.duration+' min',canStart=now>=advice.start;
+  if(!canStart&&advice.start===advice.end){
+   hint=`Om ${shortClock(advice.start)} heb je tijd voor ${lastPauseEnd===null?'':'nog eens '}${advice.duration} minuten.`;
+  }else{
+   const first=shortClock(Math.ceil(advice.start/60000)*60000);
+   hint=canStart?`Nu past een pauze van ${duration}`:`Vanaf ${first} past een pauze van ${duration}`;
+   const timeLeft=advice.end-now;
+   if(canStart&&timeLeft>=60000&&timeLeft<=20*60000)hint+=` · start uiterlijk ${shortClock(advice.end)}`;
+   else if(advice.preferredStart-Math.max(now,advice.start)>=5*60000)hint+=` · liefst rond ${shortClock(advice.preferredStart)}`;
+  }
  }else if(!a&&w.phase==='before'){
   hint=`Je begint over ${workMinutes(w.remaining??0,true)}`;
  }else if(!a&&w.phase==='working'&&lunch){
