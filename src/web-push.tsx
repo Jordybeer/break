@@ -170,11 +170,9 @@ export function useWebPush(state:State, now:number){
 }
 
 export function WebPushSettings({push}:{push:ReturnType<typeof useWebPush>}){
- if(push.availability==='home-screen')return <div className="notification-delivery">
-  <strong>Pushmeldingen via je beginscherm</strong>
-  <p className="muted">Kies in Safari Deel → Zet op beginscherm. Zet ‘Open als webapp’ aan als je die optie ziet.</p>
-  <p className="muted">Open break. via het icoon en ga naar Instellingen → Meldingen.</p>
- </div>;
+ if(push.availability==='home-screen')return <p className="muted notification-install">
+  Voor meldingen op je iPhone kies je in Safari <strong>Deel → Zet op beginscherm</strong>. Zet ‘Open als webapp’ aan als je die optie ziet. Open break. via het icoon en zet ze aan bij Instellingen → Meldingen.
+ </p>;
  const ready=push.availability==='ready'&&!push.permissionDenied;
  const title=push.removing?'Meldingen worden uitgeschakeld'
   :push.permissionDenied?'Meldingen zijn geweigerd'

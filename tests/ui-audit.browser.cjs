@@ -1,0 +1,166 @@
+/* Run against npm run dev or preview with Playwright available to Node.
+ * Use node --test tests/ui-audit.browser.cjs. APP_URL and BROWSER_EXECUTABLE_PATH are optional.
+ */
+const assert = require('node:assert/strict');
+const { after, before, test } = require('node:test');
+const { chromium, devices } = require('playwright');
+
+const url = process.env.APP_URL ?? 'http://127.0.0.1:4173';
+const day = '2026-12-10';
+const at = time => Date.parse(day + 'T' + time + 'Z');
+let browser;
+
+before(async () => {
+  browser = await chromium.launch({
+    executablePath: process.env.BROWSER_EXECUTABLE_PATH,
+  });
+});
+
+after(async () => browser?.close());
+
+async function open(t, { width = 390, theme = 'light', standalone = false, desktop = false, lunch = true } = {}) {
+  const context = await browser.newContext({
+    ...devices[desktop ? 'Desktop Chrome' : 'iPhone 13'],
+    viewport: { width: desktop ? 1280 : width, height: desktop ? 800 : width === 320 ? 568 : 664 },
+    colorScheme: theme,
+    reducedMotion: 'reduce',
+    timezoneId: 'UTC',
+    serviceWorkers: 'block',
+  });
+  t.after(() => context.close());
+  await context.route('**/api/push', route => route.abort());
+  await context.addInitScript(({ day, lunch, standalone }) => {
+    if (standalone) Object.defineProperty(navigator, 'standalone', { value: true });
+    if (localStorage.getItem('break-local-v1')) return;
+    localStorage.setItem('break-local-v1', JSON.stringify({
+      days: { [day]: { s: 1, shift: 'day' } },
+      lunches: lunch ? { [day]: '12:30' } : {},
+      goal: 30,
+      logs: [],
+      active: null,
+      weeks: {},
+      alerts: [],
+      setupSeen: true,
+      notificationPrefs: { leads: [30], session: true, budget: true, smart: false, shiftLead: 0 },
+    }));
+  }, { day, lunch, standalone });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  t.after(() => assert.deepEqual(errors, []));
+  if (standalone) {
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', {
+      insets: { top: 47, topMax: 47, bottom: 34, bottomMax: 34, left: 0, leftMax: 0, right: 0, rightMax: 0 },
+    });
+  }
+  await page.clock.setFixedTime(at('10:00:00'));
+  await page.goto(url);
+  await button(page, 'Start pauze').waitFor();
+  return page;
+}
+
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+
+test('Vandaag exposes the timer value once at rest and as it runs past the limit', async t => {
+  const page = await open(t, { desktop: true });
+  const hero = page.locator('.compact-hero');
+  const timer = hero.getByRole('timer');
+  async function check(value) {
+    const snapshot = await hero.ariaSnapshot();
+    assert.match(snapshot, /- timer/, 'The timer must be present in the accessibility tree');
+    assert.equal(snapshot.split(value).length - 1, 1, 'Expose the numeric timer value once');
+    assert.equal(await timer.locator('[aria-live="polite"], [aria-live="assertive"]').count(), 0);
+    assert.ok([null, 'off'].includes(await timer.getAttribute('aria-live')));
+    assert.equal(await timer.evaluate(node => node.parentElement.closest('[aria-live], [role="status"]') === null), true);
+  }
+  await check('30:00');
+  await button(page, 'Start pauze').click();
+  for (const [clock, value] of [['10:05:17', '05:17'], ['10:10:20', '10:20'], ['10:10:21', '10:21']]) {
+    await page.clock.setFixedTime(at(clock));
+    await timer.getByText(value, { exact: true }).waitFor({ state: 'attached' });
+    await check(value);
+  }
+  await button(page, 'Stop pauze').click();
+  await timer.getByText('19:39', { exact: true }).waitFor({ state: 'attached' });
+  await check('19:39');
+});
+
+async function navigationGeometry(page) {
+  return page.getByRole('navigation', { name: 'Navigatie' }).evaluate(nav => ({
+    fontSize: parseFloat(getComputedStyle(nav.querySelector('.tab-label')).fontSize),
+    viewport: document.documentElement.clientWidth,
+    scrollWidth: document.documentElement.scrollWidth,
+    chromeHeight: nav.parentElement.getBoundingClientRect().height,
+    chromePadding: parseFloat(getComputedStyle(nav.parentElement).paddingBottom),
+    mainPadding: parseFloat(getComputedStyle(document.querySelector('main')).paddingBottom),
+    tabs: Array.from(nav.querySelectorAll('button'), button => {
+      const rect = button.getBoundingClientRect();
+      const label = button.querySelector('.tab-label');
+      const text = document.createRange();
+      text.selectNodeContents(label);
+      return { rect: rect.toJSON(), fragments: Array.from(text.getClientRects(), rect => rect.toJSON()) };
+    }),
+  }));
+}
+
+for (const width of [320, 390]) for (const theme of ['light', 'dark']) {
+  test(`navigation reflows at 200% text on ${width}px ${theme} with an iPhone inset`, async t => {
+    const page = await open(t, { width, theme, standalone: true });
+    const normal = await navigationGeometry(page);
+    await page.addStyleTag({ content: 'html { font-size: 200%; }' });
+    await page.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector('main')).paddingBottom)
+      >= document.querySelector('.bottom-chrome').getBoundingClientRect().height);
+    const large = await navigationGeometry(page);
+    assert.equal(large.fontSize, normal.fontSize * 2, 'Tab text must respond to text-only enlargement');
+    assert.equal(large.viewport, width);
+    assert.equal(large.scrollWidth, width);
+    assert.equal(large.chromePadding, 34);
+    assert.ok(large.mainPadding >= large.chromeHeight, 'Page content reserves the full chrome height');
+    for (const { rect, fragments } of large.tabs) {
+      assert.ok(rect.width >= 44 && rect.height >= 44, 'Each tab remains a 44px touch target');
+      for (const fragment of fragments) {
+        assert.ok(fragment.left >= rect.left - 1 && fragment.right <= rect.right + 1
+          && fragment.top >= rect.top - 1 && fragment.bottom <= rect.bottom + 1,
+        'The complete label is inside its own button');
+      }
+    }
+    await button(page, 'Shiften').tap();
+    await page.locator('.calendar-panel').waitFor();
+    await button(page, 'Inzichten').tap();
+    await page.getByRole('region', { name: 'Pauzes per week' }).waitFor();
+    await button(page, 'Instellingen').tap();
+    await page.getByRole('dialog', { name: 'Instellingen' }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
+    assert.equal(await button(page, 'Instellingen').evaluate(node => document.activeElement === node), true);
+    await button(page, 'Vandaag').tap();
+    await button(page, 'Start pauze').waitFor();
+  });
+}
+
+test('Vandaag opens the lunch editor directly when advice needs a lunch time', async t => {
+  const page = await open(t, { lunch: false });
+  assert.equal(await button(page, 'Overzicht tonen').getAttribute('aria-expanded'), 'false');
+  await button(page, 'Vul je lunchtijd in').press('Enter', { timeout: 2000 });
+  await page.getByRole('dialog', { name: 'Lunch' }).waitFor();
+  await page.locator('#lunch-start').fill('12:40');
+  await button(page, 'Opslaan').click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(day => JSON.parse(localStorage.getItem('break-local-v1')).lunches[day], day), '12:40');
+  assert.equal(await button(page, 'Overzicht tonen').getAttribute('aria-expanded'), 'false');
+});
+
+test('iPhone Safari explains installation and keeps the warning settings usable', async t => {
+  const page = await open(t, { width: 320, theme: 'dark' });
+  await button(page, 'Instellingen').press('Enter');
+  await page.getByRole('button', { name: /^Meldingen/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Meldingen' });
+  await dialog.getByText(/Deel.*Zet op beginscherm/).waitFor();
+  assert.equal(await dialog.getByRole('button', { name: 'Meldingen aanzetten' }).count(), 0);
+  const lead = dialog.getByRole('group', { name: 'Vóór je pauzelimiet' }).getByRole('button', { name: '30 sec' });
+  await lead.press('Space', { timeout: 2000 });
+  assert.equal(await lead.getAttribute('aria-pressed'), 'false');
+  await dialog.getByRole('button', { name: 'Terug naar instellingen' }).click();
+  await page.getByRole('dialog', { name: 'Instellingen' }).waitFor();
+});
