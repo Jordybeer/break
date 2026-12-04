@@ -125,8 +125,8 @@ for (const width of [320, 390]) for (const theme of ['light', 'dark']) {
         'The complete label is inside its own button');
       }
     }
-    await button(page, 'Shiften').tap();
-    await page.locator('.calendar-panel').waitFor();
+    await button(page, 'Agenda').tap();
+    await page.getByRole('main', { name: 'Agenda' }).locator('.calendar-panel').waitFor();
     await button(page, 'Inzichten').tap();
     await page.getByRole('region', { name: 'Pauzes per week' }).waitFor();
     await button(page, 'Instellingen').tap();
@@ -163,4 +163,14 @@ test('iPhone Safari explains installation and keeps the warning settings usable'
   assert.equal(await lead.getAttribute('aria-pressed'), 'false');
   await dialog.getByRole('button', { name: 'Terug naar instellingen' }).click();
   await page.getByRole('dialog', { name: 'Instellingen' }).waitFor();
+});
+
+
+test('the existing calendar shortcut opens the renamed Agenda', async t => {
+  const page = await open(t);
+  await page.goto(new URL('?actie=shiften', url).href);
+  const agenda = page.getByRole('main', { name: 'Agenda' });
+  await agenda.locator('.calendar-panel').waitFor();
+  assert.equal(await button(page, 'Agenda').getAttribute('aria-current'), 'page');
+  assert.equal(new URL(page.url()).search, '');
 });
