@@ -248,7 +248,7 @@ test('an accepted short goal advances only the lead warning and expires it at th
  const s={...toggle(initial(),t,480),notificationPrefs:{leads:[30],session:true,budget:false,shiftLead:0}};
  assert.deepEqual(dueAlerts(s,t+449999),[]);
  const imminent=dueAlerts(s,t+450000);
- assert.deepEqual(imminent,[['9.5',450,'Nog 30 sec tot je pauzedoel.']]);
+ assert.deepEqual(imminent,[['9.5',450,'Nog 30 sec.']]);
  assert.equal(currentPauseAlert(s,t+450000,imminent)?.[0],'9.5');
  assert.equal(currentPauseAlert(s,t+480000,dueAlerts(s,t+480000)),null);
  assert.deepEqual(dueAlerts({...s,alerts:['9.5']},t+600000).map(x=>x[0]),['10']);

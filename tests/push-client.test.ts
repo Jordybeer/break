@@ -66,8 +66,8 @@ test('schedule the selected lead before an accepted eight-minute goal and retain
  const active=toggle(state,now,480);
  const first=materializePushJobs(pushCandidates(active,now),{},now,ids());
  assert.deepEqual(first.jobs.map(job=>[job.dueAt-now,job.expiresAt-now]),[[450000,480000],[600000,630000]]);
- assert.equal(first.jobs[0].title,'Bijna aan je pauzedoel');
- assert.equal(first.jobs[0].body,'Nog 30 sec tot je pauzedoel.');
+ assert.equal(first.jobs[0].title,'Voorgestelde tijd bijna voorbij');
+ assert.equal(first.jobs[0].body,'Nog 30 sec.');
  assert.deepEqual(materializePushJobs(pushCandidates(active,now+455000),first.keys,now+455000,ids()).jobs,first.jobs);
  assert.deepEqual(materializePushJobs(pushCandidates(active,now+480000),first.keys,now+480000,ids()).jobs,first.jobs.slice(1));
  const manual=toggle(state,now);

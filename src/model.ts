@@ -117,7 +117,7 @@ export function dueAlerts(s:State,now:number){
  const {limit,budget,beforeGoal,deadline}=timing,e=elapsed(s,now),prefs=notificationPrefs(s);
  const desc=budget<SESSION?'je '+limit/60+' minuten voor vandaag op zijn':'je 10 minuten in pauze bent';
  const remaining=alertDuration(Math.ceil(Math.max(0,deadline-e)));
- const leadMessage='Nog '+remaining+(beforeGoal?' tot je pauzedoel.':' voordat '+desc+'.');
+ const leadMessage='Nog '+remaining+(beforeGoal?'.':' voordat '+desc+'.');
  const alerts:[string,number,string][]=[...prefs.leads].sort((a,b)=>b-a).filter(lead=>lead<deadline||lead===90||lead===30).map(lead=>[
   lead===90?'8.5':lead===30?'9.5':'lead-'+lead,Math.max(0,deadline-lead),leadMessage,
  ]);
@@ -131,7 +131,7 @@ export function currentPauseAlert(s:State,now:number,due:ReturnType<typeof dueAl
  const last=due.at(-1), timing=pauseAlertTiming(s,now);
  return last&&(last[0]==='10'||last[0]==='budget'||(timing&&timing.deadline>elapsed(s,now)))?last:null;
 }
-export function alertTitle(id:string,limit=LIMIT,beforeGoal=false){return id==='10'?'10 minuten gepauzeerd':id==='budget'?'Je '+limit/60+' minuten zijn op':beforeGoal?'Bijna aan je pauzedoel':'Bijna aan je pauzelimiet'}
+export function alertTitle(id:string,limit=LIMIT,beforeGoal=false){return id==='10'?'10 minuten gepauzeerd':id==='budget'?'Je '+limit/60+' minuten zijn op':beforeGoal?'Voorgestelde tijd bijna voorbij':'Bijna aan je pauzelimiet'}
 /** Best-effort once per day; no outdated reminders after the shift. */
 export function dueShiftReminder(s:State,now:number){
  const day=datekey(new Date(now)),lead=notificationPrefs(s).shiftLead,w=workdayStatus(s,now);

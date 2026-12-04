@@ -158,7 +158,7 @@ test('iPhone Safari explains installation and keeps the warning settings usable'
   const dialog = page.getByRole('dialog', { name: 'Meldingen' });
   await dialog.getByText(/Deel.*Zet op beginscherm/).waitFor();
   assert.equal(await dialog.getByRole('button', { name: 'Meldingen aanzetten' }).count(), 0);
-  const lead = dialog.getByRole('group', { name: 'Vóór je pauzedoel of limiet' }).getByRole('button', { name: '30 sec' });
+  const lead = dialog.getByRole('group', { name: 'Vóór de voorgestelde tijd of je limiet' }).getByRole('button', { name: '30 sec' });
   await lead.press('Space', { timeout: 2000 });
   assert.equal(await lead.getAttribute('aria-pressed'), 'false');
   await dialog.getByRole('button', { name: 'Terug naar instellingen' }).click();
@@ -173,4 +173,30 @@ test('the existing calendar shortcut opens the renamed Agenda', async t => {
   await agenda.locator('.calendar-panel').waitFor();
   assert.equal(await button(page, 'Agenda').getAttribute('aria-current'), 'page');
   assert.equal(new URL(page.url()).search, '');
+});
+
+test('Vandaag describes the suggested time and keeps the free-start limit distinct', async t => {
+  const suggested = await open(t, { width: 320, theme: 'dark' });
+  await suggested.getByText('Nu past een pauze van 8 min', { exact: true }).waitFor();
+  await button(suggested, 'Start pauze').click();
+  const hero = suggested.locator('.compact-hero');
+  const states = [
+    ['10:05:17', 'Nog 2:43 volgens het voorstel'],
+    ['10:08:00', 'Voorgestelde tijd voorbij'],
+    ['10:08:21', 'Voorgestelde tijd voorbij · +0:21'],
+  ];
+  for (const [clock, text] of states) {
+    await suggested.clock.setFixedTime(at(clock));
+    await hero.locator('.timer-caption').getByText(text, { exact: true }).waitFor({ timeout: 3500 });
+  }
+  assert.match(await hero.ariaSnapshot(), /status: Voorgestelde tijd voorbij/);
+  assert.equal(await suggested.evaluate(() => document.documentElement.scrollWidth), 320);
+
+  const free = await open(t, { lunch: false });
+  await button(free, 'Start pauze').click();
+  await free.getByText('In pauze', { exact: true }).waitFor();
+  await free.clock.setFixedTime(at('10:09:30'));
+  await free.locator('.timer-caption').getByText('Nog 0:30', { exact: true }).waitFor();
+  await free.clock.setFixedTime(at('10:10:00'));
+  await free.locator('.timer-caption').getByText('10 minuten bereikt', { exact: true }).waitFor();
 });
