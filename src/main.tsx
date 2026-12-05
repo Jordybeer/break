@@ -8,7 +8,7 @@ import type {PauseChartActions} from './pause-chart';
 import {Drawer} from '@base-ui/react/drawer';
 import NumberFlow from '@number-flow/react';
 import {Toaster,toast} from 'sonner';
-import {pauseTrend,pauseAdvice,nextPause,smartPauseReminder,shortClock,pauseStartWarning,postponePause,adviceDuration,adviceClock} from './pause-advice';
+import {pauseTrend,pauseAdvice,nextPause,smartPauseReminder,shortClock,pauseStartWarning,postponePause,pauseTargetAt,adviceDuration,adviceClock} from './pause-advice';
 import {pauseProposalNotification,pauseTimerNotification} from './notification-copy';
 import './style.css';
 
@@ -72,8 +72,7 @@ function Today({s,now,onEdit,onPlan,onHistory,onLunch,onPause,alert,mutate}:{s:S
   return latest===null?log.end:Math.max(latest,log.end);
  },null);
  const {remaining:r,e,targetLeft}=status;
- const trend=useMemo(()=>pauseTrend(s,k),[s,k]);
- const advice=useMemo(()=>nextPause(s,now,trend),[s,Math.floor(now/1000),trend]);
+ const advice=nextPause(s,now);
  const shift=effectiveShiftTimes(s,k),lunch=lunchTimes(s,k);
  const absence=absenceLabel(effectiveAbsence(s,k))??(isPaidFree(s,k)?'Betaalde vrije dag':isZotteSunday(s,k)?'Vrije dag':null),shiftLabel=absence??(plannedWorkday(s,k)?(s.days[k]?.s===2?'Kantoordag':'Thuiswerkdag'):'Geen shift gepland');
  const [expanded,setExpanded]=useState(()=>{try{return localStorage.getItem('break-today-expanded')==='true'}catch{return false}});
@@ -143,6 +142,7 @@ function Today({s,now,onEdit,onPlan,onHistory,onLunch,onPause,alert,mutate}:{s:S
      <button type="button" className="smallbtn today-later" onClick={()=>mutate(state=>postponePause(state,Date.now()))}>Later</button>
     </div>:<p className="muted hero-hint">{hint}</p>
    )}
+   {!a&&advice?.shortNowSeconds&&<p className="muted today-last-pause">Nu kan nog {adviceDuration(advice.shortNowSeconds)}</p>}
    {!a&&lastPauseEnd!==null&&<p className="muted today-last-pause">Sinds je laatste pauze: {shortDuration((now-lastPauseEnd)/1000)}</p>}
   </div>
   <button type="button" className="today-disclosure" aria-expanded={expanded} aria-controls="today-details" aria-label={expanded?'Overzicht verbergen':'Overzicht tonen'} onClick={toggleDetails}>
@@ -693,7 +693,7 @@ function App(){
     if(warning)return state;
    }
    const advice=expected?null:nextPause(state,at);
-  const targetSeconds=advice&&at>=advice.start&&at<=advice.end?advice.durationSeconds:undefined;
+  const targetSeconds=pauseTargetAt(advice,at);
   const next=toggle(state,at,targetSeconds);
    if(expected)completed=next.logs.at(-1);
    return next;

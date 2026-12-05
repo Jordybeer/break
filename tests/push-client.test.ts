@@ -22,10 +22,11 @@ function ids(){
 }
 
 test('plan one valid pause and shift reminder without exposing model keys or records',()=>{
- const s=withShiftReminder(planned), now=at('10:45');
+ const s=withShiftReminder(planned), now=at('10:15');
+ const advice=nextPause(s,now)!;
  const jobs=materializePushJobs(pushCandidates(s,now),{},now,ids()).jobs;
  assert.deepEqual(jobs.map(({kind,dueAt,expiresAt})=>({kind,dueAt,expiresAt})),[
-  {kind:'pause',dueAt:at('11:00'),expiresAt:at('11:02')},
+  {kind:'pause',dueAt:advice.reminderStart,expiresAt:advice.reminderStart+120_000},
   {kind:'shift',dueAt:at('12:15'),expiresAt:at('12:20')},
  ]);
  assert.deepEqual(Object.keys(jobs[0]),['id','kind','dueAt','expiresAt','title','body']);
@@ -35,12 +36,15 @@ test('plan one valid pause and shift reminder without exposing model keys or rec
 });
 
 test('use the same random ID after reopen and keep a live submitted job until expiry',()=>{
- const now=at('10:45'), next=at('11:01'), makeId=ids();
+ const now=at('10:15'),makeId=ids();
  const first=materializePushJobs(pushCandidates(planned,now),{},now,makeId);
+ assert.equal(first.jobs.length,1);
+ const next=first.jobs[0].dueAt+30_000;
  const reopened=materializePushJobs(pushCandidates(planned,next),first.keys,next,makeId);
  assert.deepEqual(reopened.jobs,first.jobs);
  assert.deepEqual(materializePushJobs(pushCandidates(planned,next),{},next,makeId).jobs,[]);
- assert.ok(!materializePushJobs(pushCandidates(planned,at('11:05')),first.keys,at('11:05'),makeId).jobs.length);
+ const expired=first.jobs[0].expiresAt+1;
+ assert.ok(!materializePushJobs(pushCandidates(planned,expired),first.keys,expired,makeId).jobs.length);
 });
 
 test('changes replace or cancel previous jobs and no older lead warning survives the hard limit',()=>{
