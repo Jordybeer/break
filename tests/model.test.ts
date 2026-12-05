@@ -39,7 +39,7 @@ test('paid Wednesday suppresses leave without deleting it; explicit holiday rema
 test('zotte-only Saturday is reversible and does not inflate workdays after shift change',()=>{const sat='2026-12-12',mon='2026-12-07';let s=shiftWeek(initial(),mon,[],'zotte');s=cycle(s,sat,mon);s=cycle(s,sat,mon);assert.equal(s.days[sat].s,2);s=shiftWeek(s,mon,[],'day');assert.equal(isDormantSaturday(s,sat),true);assert.equal(plannedWorkday(s,sat),false);assert.equal(workdayStatus(s,new Date(sat+'T12:00:00').getTime()).phase,'unplanned');s=shiftWeek(s,mon,[],'zotte');assert.equal(plannedWorkday(s,sat),true);s=shiftWeek(s,mon,[],'day');s=cycle(s,sat,mon);assert.equal(s.days[sat].s,2);assert.equal(plannedWorkday(s,sat),true)});
 test('explicit ordinary Saturday survives zotte round-trip and legacy split plans are not silently migrated',()=>{const sat='2026-12-12',mon='2026-12-07';let s=cycle(initial(),sat,mon);s=shiftWeek(s,mon,[],'zotte');s=shiftWeek(s,mon,[],'day');assert.equal(plannedWorkday(s,sat),true);const old=parseState(JSON.stringify({...initial(),weeks:{'2026-12-28':'early','2027-01-01':'late'}}));assert.equal(weekPreset(old,'2026-12-31'),'early');assert.equal(weekPreset(old,'2027-01-01'),'late')});
 
-import {effectiveShiftTimes,hasEndOverride,setShiftEnd,notificationPrefs,dueShiftReminder,alertTitle} from '../src/model';
+import {effectiveShiftTimes,effectiveDayLimit,hasEndOverride,setShiftEnd,setShiftHours,notificationPrefs,dueShiftReminder,alertTitle} from '../src/model';
 import {pauseAdvice} from '../src/pause-advice';
 test('date-specific early end updates work countdown and advice without altering the daily allowance or next day',()=>{let s=bulk(initial(),[day,next],day);s=setShiftEnd(s,day,'14:30');assert.deepEqual(effectiveShiftTimes(s,day),['08:30','14:30']);assert.deepEqual(effectiveShiftTimes(s,next),['08:30','17:00']);assert.equal(hasEndOverride(s,day),true);assert.equal(workdayStatus(s,new Date(day+'T14:00:00').getTime()).remaining,1800);assert.equal(workdayStatus(s,new Date(day+'T14:30:00').getTime()).phase,'done');assert.equal(pauseAdvice(s,new Date(day+'T14:30:00').getTime()),null);assert.equal(stats(s,month,t).balance,1800);assert.throws(()=>setShiftEnd(s,day,'08:30'));assert.throws(()=>setShiftEnd(s,'2026-12-05','14:00'));assert.equal(effectiveShiftTimes(setShiftEnd(s,day,null),day)?.[1],'17:00')});
 test('early end survives leave and a temporary incompatible shift without changing other assignments',()=>{let s=setShiftEnd(cycle(initial(),day,day),day,'12:00');s=setAbsence(s,[day],'leave');assert.equal(effectiveShiftTimes(s,day),null);s=setAbsence(s,[day],null);s=shiftWeek(s,day,[day],'late');assert.equal(effectiveShiftTimes(s,day)?.[1],'22:00');s=shiftWeek(s,day,[day],'day');assert.equal(effectiveShiftTimes(s,day)?.[1],'12:00')});
@@ -252,4 +252,30 @@ test('an accepted short goal advances only the lead warning and expires it at th
  assert.equal(currentPauseAlert(s,t+450000,imminent)?.[0],'9.5');
  assert.equal(currentPauseAlert(s,t+480000,dueAlerts(s,t+480000)),null);
  assert.deepEqual(dueAlerts({...s,alerts:['9.5']},t+600000).map(x=>x[0]),['10']);
+});
+
+
+test('a saved start time updates the pause window and day allowance for only that workday',()=>{
+ const s=parseState(JSON.stringify({...shortDay, startOverrides:{[day]:'09:00'}}));
+ assert.deepEqual(effectiveShiftTimes(s,day),['09:00','12:30']);
+ assert.deepEqual(effectiveShiftTimes(s,next),['08:00','16:30']);
+ assert.equal(legalPauseWindows(s,day)[0][0],timeAt(day,'09:30'));
+ assert.equal(effectiveDayLimit(s,day),900);
+});
+
+test('shift hours are saved together and can be reset on one date',()=>{
+ const long=bulk(initial(),[day,next],day);
+ const changed=setShiftHours(long,day,'12:30','16:30');
+ assert.deepEqual(effectiveShiftTimes(changed,day),['12:30','16:30']);
+ assert.equal(effectiveDayLimit(long,day),1800);
+ assert.equal(effectiveDayLimit(changed,day),900);
+ assert.equal(setShiftHours(changed,day,'12:30','16:30'),changed);
+ assert.throws(()=>setShiftHours(changed,day,'','16:30'),/geldig/);
+ assert.throws(()=>setShiftHours(changed,day,'16:30','16:30'),/na het startuur/);
+ assert.throws(()=>parseState(JSON.stringify({...changed,startOverrides:{[day]:'24:00'}})));
+ const reset=setShiftHours(changed,day,null,null);
+ assert.deepEqual(effectiveShiftTimes(reset,day),effectiveShiftTimes(long,day));
+ assert.deepEqual(effectiveShiftTimes(reset,next),effectiveShiftTimes(long,next));
+ assert.equal(reset.startOverrides?.[day],null);
+ assert.equal(reset.endOverrides?.[day],null);
 });

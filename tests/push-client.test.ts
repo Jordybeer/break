@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {initial, setLunch, setShiftEnd, toggle, type State} from '../src/model';
+import {initial, setLunch, setShiftEnd, setShiftHours, toggle, type State} from '../src/model';
 import {nextPause} from '../src/pause-advice';
 import {pushCandidates, materializePushJobs} from '../src/push-schedule';
 import {PushApiError,PushDevice,PUSH_DEVICE_KEY,type PushPermits} from '../src/push-device';
@@ -235,4 +235,20 @@ test('timer copy uses the exact promised duration and the time of the real daily
  const short=toggle({...planned,notificationPrefs:state.notificationPrefs},now,480);
  const hard=pushCandidates(short,now).find(job=>job.title==='Je 15 minuten zijn op');
  assert.equal(hard?.body,'Om 09:46:11 was je pauzetijd voor vandaag op.');
+});
+
+test('a later shift start moves both the pause window and the suggested-break notification',()=>{
+ const s=setLunch({...initial(),days:{[day]:{s:1,shift:'early'}}},day,'12:00');
+ const now=at('09:10');
+ const suggestionJob=(state:State)=>materializePushJobs(pushCandidates(state,now),{},now,ids()).jobs.find(job=>job.kind==='pause');
+ const before=suggestionJob(s);
+ const shifted=setShiftHours(s,day,'09:00','16:30');
+ const advice=nextPause(shifted,at('09:25'));
+ assert.equal(advice?.start,at('09:30'));
+ assert.equal(advice?.maxNowSeconds,null);
+ assert.equal(nextPause(shifted,at('09:35'))?.durationSeconds,480);
+ const after=suggestionJob(shifted);
+ assert.ok(before&&after&&after.dueAt>before.dueAt);
+ assert.equal(after.dueAt,at('10:20'));
+ assert.equal(after.title,'Goed moment voor een pauze');
 });

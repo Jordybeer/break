@@ -1,7 +1,7 @@
 import {useState,useEffect,useRef,useCallback,useMemo,lazy,Suspense, type FormEvent, type ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
 import {motion,AnimatePresence,MotionConfig,useReducedMotion} from 'motion/react';
-import {KEY,LIMIT,SESSION,initial,parseState,fmt,signed,datekey,dateOf,clock,localTime,pauseEntryTimes,presets,sum,monthDays,weeksFor,stats,toggle,cycle,bulk,shiftWeek,compensate,dueAlerts,validLog,budgetSummary,timerStatus,workdayStatus,workMinutes,plannedWorkday,absenceLabel,setAbsence,leavePeriodDays,weekPreset,shiftTimes,isPaidFree,isZotteSunday,weekWorkKeys,effectiveAbsence,isDormantSaturday,effectiveShiftTimes,effectiveDayLimit,timeAt,hasEndOverride,setShiftEnd,notificationPrefs,pauseAlertTiming,ALERT_LEADS,SHIFT_LEADS,dueShiftReminder,currentPauseAlert,lunchTimes,setLunch,zotteFreeDay,setZotteFreeDay,setOfficeDays,freeDayChangeDate,wholeWeek,weekAction,applyWeekAction,restoreClearedDays,type ClearedDays,type NotificationPrefs,type Absence,type State,type Log,type Shift} from './model';
+import {KEY,LIMIT,SESSION,initial,parseState,fmt,signed,datekey,dateOf,clock,localTime,pauseEntryTimes,presets,sum,monthDays,weeksFor,stats,toggle,cycle,bulk,shiftWeek,compensate,dueAlerts,validLog,budgetSummary,timerStatus,workdayStatus,workMinutes,plannedWorkday,absenceLabel,setAbsence,leavePeriodDays,weekPreset,shiftTimes,isPaidFree,isZotteSunday,weekWorkKeys,effectiveAbsence,isDormantSaturday,effectiveShiftTimes,effectiveDayLimit,timeAt,hasStartOverride,hasEndOverride,setShiftHours,notificationPrefs,pauseAlertTiming,ALERT_LEADS,SHIFT_LEADS,dueShiftReminder,currentPauseAlert,lunchTimes,setLunch,zotteFreeDay,setZotteFreeDay,setOfficeDays,freeDayChangeDate,wholeWeek,weekAction,applyWeekAction,restoreClearedDays,type ClearedDays,type NotificationPrefs,type Absence,type State,type Log,type Shift} from './model';
 import {BACKUP_KEY,persistChange,showAlert,prepareOffline,mergeBackup} from './reliability';
 import {useWebPush,WebPushSettings} from './web-push';
 import type {PauseChartActions} from './pause-chart';
@@ -197,13 +197,13 @@ function WeekOptions({first,s,onClose,onClear,onEditDay}:{first:string;s:State;o
     })}
    </dl>
    <div className="week-menu-actions">
-    {!!editableDays.length&&<button type="button" className="smallbtn week-edit-toggle" aria-expanded={showEditDays} onClick={()=>setShowEditDays(!showEditDays)}>Eindtijd aanpassen</button>}
+    {!!editableDays.length&&<button type="button" className="smallbtn week-edit-toggle" aria-expanded={showEditDays} onClick={()=>setShowEditDays(!showEditDays)}>Shifturen aanpassen</button>}
     {!action.clear&&!!action.scheduled.length&&<button type="button" className="smallbtn week-delete" onClick={onClear}>Week leegmaken</button>}
    </div>
    {showEditDays&&!!editableDays.length&&<div className="week-edit-days" role="group" aria-label="Kies een werkdag">
     {editableDays.map(day=>{
      const date=dateOf(day);
-     return <button key={day} type="button" className="smallbtn" aria-label={'Eindtijd aanpassen voor '+date.toLocaleDateString('nl-BE',{weekday:'long'})} onClick={()=>onEditDay(day)}>{date.toLocaleDateString('nl-BE',{weekday:'short'})}</button>;
+     return <button key={day} type="button" className="smallbtn" aria-label={'Shifturen aanpassen voor '+date.toLocaleDateString('nl-BE',{weekday:'long'})} onClick={()=>onEditDay(day)}>{date.toLocaleDateString('nl-BE',{weekday:'short'})}</button>;
     })}
    </div>}
   </>}
@@ -266,18 +266,18 @@ function Shifts({s,now,month,onMove,mutate,onDayEdit}:{s:State;now:number;month:
   const preview=picked?(mode==='holiday'?'holiday':'leave'):absence;
   const paidFree=!preview&&isPaidFree(s,key),freeSunday=!preview&&isZotteSunday(s,key),dormant=isDormantSaturday(s,key);
   const dayType=paidFree||freeSunday||dormant?0:s.days[key]?.s||0;
-  const adjusted=!preview&&hasEndOverride(s,key);
+  const startAdjusted=!preview&&hasStartOverride(s,key),endAdjusted=!preview&&hasEndOverride(s,key);
   const times=!preview?(effectiveShiftTimes(s,key)??(weekPreset(s,key)==='zotte'?shiftTimes('zotte',key,zotteFreeDay(s,key)):null)):null;
   const label=absenceLabel(preview)??(paidFree?'betaalde vrije dag':freeSunday?'vrij':dormant?'vrij; tik om eerdere zaterdag te herstellen':['vrij','thuis','kantoor'][dayType]);
   const tile=<motion.button type="button" key={key} className={'day '+(key===today?'today ':'')+(picked?'picked ':'')+(outside?'adjacent-day':'')}
-   data-s={dayType} data-paid-free={paidFree||undefined} data-absence={preview} data-end-override={adjusted||undefined}
+   data-s={dayType} data-paid-free={paidFree||undefined} data-absence={preview} data-end-override={endAdjusted||undefined} data-start-override={startAdjusted||undefined}
    aria-current={key===today?'date':undefined} aria-pressed={mode?picked:undefined}
    aria-label={key+', '+label+(times?', shift '+times.join('–'):'')+(mode?', '+(picked?'geselecteerd':'niet geselecteerd'):'')}
    whileTap={{scale:.94}} onClick={()=>pick(key,first)}>
    {outside?<span className="adjacent-date">{date.getDate()} <small>{date.toLocaleDateString('nl-BE',{month:'short'}).replace('.','')}</small></span>:date.getDate()}
    {preview?<Icon name={preview}/>:paidFree?<span className="paid-free-mark" aria-hidden="true">V</span>:dormant?<Icon name="restore"/>:<DayIcon s={dayType}/>}
   </motion.button>;
-  return adjusted?<div className="calendar-day-cell" key={key}>{tile}<span className="day-hours short-hours adjusted-hours" aria-hidden="true"><span>{times?.[1]}</span></span></div>:tile;
+  return startAdjusted||endAdjusted?<div className="calendar-day-cell" key={key}>{tile}<span className="day-hours short-hours adjusted-hours" aria-hidden="true"><span>{times?.[endAdjusted?1:0]}</span></span></div>:tile;
  };
  return <section className="calendar-panel" aria-label="Shiftkalender">
  <MonthBar month={month} onMove={onMove}/>
@@ -313,7 +313,7 @@ function Shifts({s,now,month,onMove,mutate,onDayEdit}:{s:State;now:number;month:
     <select aria-label={'Shift '+range} value={action.preset} onChange={event=>setShift(event.target.value as Shift)}>
      {Object.entries(presets).map(([value,label])=><option key={value} value={value}>{value==='zotte'?'Zotte · '+calendarWeekdays[zotteFreeDay(s,first)-1].toLowerCase()+' vrij, za werk':label}</option>)}
     </select>
-    {!action.conflict&&<button type="button" className="smallbtn week-hours-toggle" aria-label={'Uren en eindtijd '+range} aria-haspopup="dialog" onClick={()=>setWeekMenu(first)}>Uren</button>}
+    {!action.conflict&&<button type="button" className="smallbtn week-hours-toggle" aria-label={'Shifturen '+range} aria-haspopup="dialog" onClick={()=>setWeekMenu(first)}>Uren</button>}
     {action.conflict?<button type="button" className="smallbtn week-action week-confirm" onClick={()=>setShift(action.preset)}>Bevestig shift</button>:
      !!action.keys.length&&<button type="button" className={'smallbtn week-action'+(action.clear?' week-clear':'')}
       aria-label={(action.clear?'Week leegmaken':'Week invullen')+', '+range} onClick={()=>runWeek(first,action.clear)}>{action.clear?'Week leegmaken':'Week invullen'}</button>}
@@ -331,7 +331,7 @@ function Shifts({s,now,month,onMove,mutate,onDayEdit}:{s:State;now:number;month:
    if(ok){setAbsenceDay(null);toast.success('Vrije dag verwijderd')}
   }}>{absenceKind==='holiday'?'Feestdag verwijderen':'Verlof verwijderen'}</button>
  </Sheet>}
- {mode?<p className="muted calendar-footnote">Je selectie blijft staan als je van maand wisselt.</p>:<details className="calendar-help"><summary>Hoe werkt de kalender?</summary><p className="muted">Onder Vrije dagen plan je verlof en feestdagen. Tik op een gemarkeerde dag om die te verwijderen. Boven elke week kies je je shift. Daar kun je de week invullen of leegmaken. Via Uren kies je Eindtijd aanpassen. De gekozen weekdag is betaald vrij; verlof op die dag blijft bewaard maar telt niet mee. Weekacties lopen door over de maandgrens. Zondag verschijnt alleen bij bestaande zondagplanning of afwezigheid. Bij dagen uit een andere maand zie je de maand op de tegel. Na wissen kun je je werkplekken weer invullen. Een zaterdag uit de zotte shift is bij een gewone shift niet ingepland; tik op het herstelicoon om hem weer in te plannen. Een gemarkeerde dag met een pauzeregistratie telt nog als gewerkte dag.</p></details>}
+ {mode?<p className="muted calendar-footnote">Je selectie blijft staan als je van maand wisselt.</p>:<details className="calendar-help"><summary>Hoe werkt de kalender?</summary><p className="muted">Onder Vrije dagen plan je verlof en feestdagen. Tik op een gemarkeerde dag om die te verwijderen. Boven elke week kies je je shift. Daar kun je de week invullen of leegmaken. Via Uren pas je de shifturen per dag aan. De gekozen weekdag is betaald vrij; verlof op die dag blijft bewaard maar telt niet mee. Weekacties lopen door over de maandgrens. Zondag verschijnt alleen bij bestaande zondagplanning of afwezigheid. Bij dagen uit een andere maand zie je de maand op de tegel. Na wissen kun je je werkplekken weer invullen. Een zaterdag uit de zotte shift is bij een gewone shift niet ingepland; tik op het herstelicoon om hem weer in te plannen. Een gemarkeerde dag met een pauzeregistratie telt nog als gewerkte dag.</p></details>}
  </section>
 }
 const shortDate=new Intl.DateTimeFormat('nl-BE',{day:'numeric',month:'short'});
@@ -511,10 +511,42 @@ function Edit({old,mutate,onClose}:{old?:Log;mutate:Mutate;onClose:()=>void}){
  </Sheet>
 }
 function DayEnd({s,day,mutate,onClose,onCalendar}:{s:State;day:string;mutate:Mutate;onClose:()=>void;onCalendar:()=>void}){
- const base=plannedWorkday(s,day)?shiftTimes(s.days[day].shift,day,zotteFreeDay(s,day)):null,current=effectiveShiftTimes(s,day);
- const [end,setEnd]=useState(current?.[1]??''),[error,setError]=useState('');
- const save=(value:string|null)=>{let problem='';const ok=mutate(x=>{try{return setShiftEnd(x,day,value)}catch(err){problem=err instanceof Error?err.message:'Ongeldige eindtijd';return x}});if(problem)setError(problem);else if(ok){toast.success(value?'Eindtijd opgeslagen':'Normale eindtijd hersteld');onClose()}else setError('Opslaan mislukt.')};
- return <Sheet onClose={onClose} title="Werkdag aanpassen"><p className="muted">{dateOf(day).toLocaleDateString('nl-BE',{weekday:'long',day:'numeric',month:'long'})}</p>{base?<form className="day-end-form" noValidate onSubmit={e=>{e.preventDefault();save(end)}}><div className="row"><span>Geplande shift</span><strong>{base.join('–')}</strong></div><label htmlFor="shift-end">Klaar om</label><input id="shift-end" type="time" value={end} required aria-invalid={!!error} aria-describedby={error?'shift-end-error':undefined} onChange={e=>{setEnd(e.target.value);setError('')}}/><div className="end-presets" role="group" aria-label="Snelle keuze">{[30,60,120].map(v=>{const [h,m]=base[1].split(':').map(Number),mins=h*60+m-v,t=String(Math.floor(mins/60)).padStart(2,'0')+':'+String(mins%60).padStart(2,'0');return <button key={v} type="button" className="secondary" disabled={t<=base[0]} aria-pressed={end===t} onClick={()=>setEnd(t)}>{v===120?'2u':v===60?'1u':'30 min'} eerder</button>})}</div><p className="muted">Dit geldt alleen voor deze dag. Je pauzetijd volgt je geplande werktijd zonder lunch.</p>{error&&<p className="warn" id="shift-end-error" role="alert">{error}</p>}<button type="submit" className="primary">Opslaan</button>{s.endOverrides?.[day]&&<button type="button" className="smallbtn" onClick={()=>save(null)}>Oorspronkelijke eindtijd terugzetten</button>}</form>:<p className="muted">Geen werkdag ingepland. Pas je planning aan.</p>}<button className="secondary day-calendar-link" onClick={onCalendar}>Naar Agenda <Icon name="right"/></button></Sheet>
+ const base=plannedWorkday(s,day)?shiftTimes(s.days[day].shift,day,zotteFreeDay(s,day)):null;
+ const current=effectiveShiftTimes(s,day);
+ const [start,setStart]=useState(current?.[0]??''),[end,setEnd]=useState(current?.[1]??''),[error,setError]=useState('');
+ const errorId=error?'shift-hours-error':undefined;
+ const save=(reset=false)=>{
+  let problem='';
+  const ok=mutate(x=>{
+   try{return setShiftHours(x,day,reset?null:start,reset?null:end)}
+   catch(err){problem=err instanceof Error?err.message:'Ongeldige shifturen';return x}
+  });
+  if(problem)setError(problem);
+  else if(ok){toast.success(reset?'Standaarduren hersteld':'Shifturen opgeslagen');onClose()}
+  else setError('Opslaan mislukt.');
+ };
+ return <Sheet onClose={onClose} title="Werkdag aanpassen">
+  <p className="muted">{dateOf(day).toLocaleDateString('nl-BE',{weekday:'long',day:'numeric',month:'long'})}</p>
+  {base?<form className="day-end-form" noValidate onSubmit={e=>{e.preventDefault();save()}}>
+   <div className="row"><span>Geplande shift</span><strong>{base.join('–')}</strong></div>
+   <label htmlFor="shift-start">Start om</label>
+   <input id="shift-start" type="time" value={start} required aria-invalid={!!error} aria-describedby={errorId} onChange={e=>{setStart(e.target.value);setError('')}}/>
+   <label htmlFor="shift-end">Klaar om</label>
+   <input id="shift-end" type="time" value={end} required aria-invalid={!!error} aria-describedby={errorId} onChange={e=>{setEnd(e.target.value);setError('')}}/>
+   <div className="end-presets" role="group" aria-label="Snelle keuze voor het einduur">
+    {[30,60,120].map(v=>{
+     const [h,m]=base[1].split(':').map(Number),mins=h*60+m-v;
+     const time=String(Math.floor(mins/60)).padStart(2,'0')+':'+String(mins%60).padStart(2,'0');
+     return <button key={v} type="button" className="secondary" disabled={!start||time<=start} aria-pressed={end===time} onClick={()=>{setEnd(time);setError('')}}>{v===120?'2u':v===60?'1u':'30 min'} eerder</button>;
+    })}
+   </div>
+   <p className="muted">Dit geldt alleen voor deze dag. Je pauzetijd volgt je geplande werktijd zonder lunch.</p>
+   {error&&<p className="warn" id={errorId} role="alert">{error}</p>}
+   <button type="submit" className="primary">Opslaan</button>
+   {(s.startOverrides?.[day]||s.endOverrides?.[day])&&<button type="button" className="smallbtn" onClick={()=>save(true)}>Standaarduren terugzetten</button>}
+  </form>:<p className="muted">Geen werkdag ingepland. Pas je planning aan.</p>}
+  <button className="secondary day-calendar-link" onClick={onCalendar}>Naar Agenda <Icon name="right"/></button>
+ </Sheet>;
 }
 function LunchEdit({s,day,mutate,onClose}:{s:State;day:string;mutate:Mutate;onClose:()=>void}){
  const stored=s.lunches?.[day],times=lunchTimes(s,day);

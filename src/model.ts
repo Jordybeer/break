@@ -10,7 +10,7 @@ export const SHIFT_LEADS=[0,5,15,30,60] as const;
 export type NotificationPrefs={leads:number[];session:boolean;budget:boolean;shiftLead:number;smart?:boolean};
 export const DEFAULT_NOTIFICATIONS:NotificationPrefs={leads:[90,30],session:true,budget:true,shiftLead:0};
 export function notificationPrefs(s:State):NotificationPrefs{return s.notificationPrefs??DEFAULT_NOTIFICATIONS}
-export type State = {logs:Log[];active:Active|null;days:Record<string,{s:DayState;shift:Shift;zotteOnly?:boolean}>;weeks:Record<string,Shift>;absences?:Record<string,Absence>;endOverrides?:Record<string,string|null>;notificationPrefs?:NotificationPrefs;shiftNoticeDay?:string;lunches?:Record<string,string|null>;zotteFreeDays?:Record<string,number>;officeDays?:[number,number]|null;smartNotice?:{day:string;anchor:number;at:number};deferredPause?:{context:string;after:number};alerts:string[];goal:number;[key:string]:unknown};
+export type State = {logs:Log[];active:Active|null;days:Record<string,{s:DayState;shift:Shift;zotteOnly?:boolean}>;weeks:Record<string,Shift>;absences?:Record<string,Absence>;startOverrides?:Record<string,string|null>;endOverrides?:Record<string,string|null>;notificationPrefs?:NotificationPrefs;shiftNoticeDay?:string;lunches?:Record<string,string|null>;zotteFreeDays?:Record<string,number>;officeDays?:[number,number]|null;smartNotice?:{day:string;anchor:number;at:number};deferredPause?:{context:string;after:number};alerts:string[];goal:number;[key:string]:unknown};
 export const initial = ():State => ({logs:[],active:null,days:{},weeks:{},alerts:[],goal:30});
 export function parseState(raw:string|null):State {
  if(raw===null)return initial();
@@ -19,6 +19,7 @@ export function parseState(raw:string|null):State {
  const s={...initial(),...v} as State;
  if(!Array.isArray(s.logs)||!Array.isArray(s.alerts)||!s.days||typeof s.days!=='object'||Array.isArray(s.days)||!s.weeks||typeof s.weeks!=='object'||Array.isArray(s.weeks))throw Error('Ongeldige opslag');
  if(s.absences!==undefined&&(!s.absences||typeof s.absences!=='object'||Array.isArray(s.absences)||Object.entries(s.absences).some(([k,v])=>!/^\d{4}-\d{2}-\d{2}$/.test(k)||!Number.isFinite(Date.parse(k+'T12:00:00Z'))||new Date(k+'T12:00:00Z').toISOString().slice(0,10)!==k||(v!=='leave'&&v!=='holiday'))))throw Error('Ongeldige afwezigheden');
+ if(s.startOverrides!==undefined&&(!s.startOverrides||typeof s.startOverrides!=='object'||Array.isArray(s.startOverrides)||Object.entries(s.startOverrides).some(([k,v])=>!validDateKey(k)||(v!==null&&!validClock(v)))))throw Error('Ongeldige afwijkende starttijd');
  if(s.endOverrides!==undefined&&(!s.endOverrides||typeof s.endOverrides!=='object'||Array.isArray(s.endOverrides)||Object.entries(s.endOverrides).some(([k,v])=>!validDateKey(k)||(v!==null&&!validClock(v)))))throw Error('Ongeldige afwijkende eindtijd');
  if(s.notificationPrefs!==undefined){const n=s.notificationPrefs;if(!n||!Array.isArray(n.leads)||n.leads.some(v=>!ALERT_LEADS.includes(v as typeof ALERT_LEADS[number]))||new Set(n.leads).size!==n.leads.length||typeof n.session!=='boolean'||typeof n.budget!=='boolean'||(n.smart!==undefined&&typeof n.smart!=='boolean')||!SHIFT_LEADS.includes(n.shiftLead as typeof SHIFT_LEADS[number]))throw Error('Ongeldige meldingsinstellingen')}
  if(s.lunches!==undefined&&(!s.lunches||typeof s.lunches!=='object'||Array.isArray(s.lunches)||Object.entries(s.lunches).some(([k,v])=>!validDateKey(k)||(v!==null&&!validClock(v)))))throw Error('Ongeldige lunchtijd');
@@ -239,22 +240,49 @@ export function weekWorkKeys(keys:(string|null)[],shift:Shift,s?:State):string[]
  return keys.filter((k):k is string=>k!==null).filter(k=>shift==='zotte'?shiftTimes(shift,k,s?zotteFreeDay(s,k):3)!==null:[1,2,3,4,5].includes(dateOf(k).getDay()));
 }
 
-/** A per-date shift end is an overlay on the planned hours. */
-export function effectiveShiftTimes(s:State,k:string):[string,string]|null{
- if(!plannedWorkday(s,k))return null;
- const base=shiftTimes(s.days[k].shift,k,zotteFreeDay(s,k)),end=s.endOverrides?.[k];
- return base&&end&&end>base[0]?[base[0],end]:base;
+function plannedShiftTimes(s:State,k:string):[string,string]|null{
+ return plannedWorkday(s,k)?shiftTimes(s.days[k].shift,k,zotteFreeDay(s,k)):null;
 }
+
+/** Per-date edits follow the planned workday without changing its preset. */
+export function effectiveShiftTimes(s:State,k:string):[string,string]|null{
+ const base=plannedShiftTimes(s,k);
+ if(!base)return null;
+ const start=s.startOverrides?.[k]??base[0],end=s.endOverrides?.[k]??base[1];
+ if(start<end)return [start,end];
+ // An edited endpoint can conflict with new preset hours or a restored backup.
+ if(base[0]<end)return [base[0],end];
+ return start<base[1]?[start,base[1]]:base;
+}
+export function hasStartOverride(s:State,k:string){const times=effectiveShiftTimes(s,k);return !!times&&times[0]===s.startOverrides?.[k]}
 export function hasEndOverride(s:State,k:string){const times=effectiveShiftTimes(s,k);return !!times&&times[1]===s.endOverrides?.[k]}
 export function setShiftEnd(s:State,k:string,end:string|null):State{
  if(end!==null){
-  const base=plannedWorkday(s,k)?shiftTimes(s.days[k].shift,k,zotteFreeDay(s,k)):null;
+  const base=plannedShiftTimes(s,k);
   if(!base)throw Error('Plan eerst een shift voor deze werkdag.');
-  if(!validClock(end)||end<=base[0])throw Error('Kies een eindtijd na '+base[0]+'.');
+  const start=effectiveShiftTimes(s,k)?.[0]??base[0];
+  if(!validClock(end)||end<=start)throw Error('Kies een eindtijd na '+start+'.');
   if(end===base[1])end=null;
  }
  if((s.endOverrides?.[k]??null)===end)return s;
  return {...s,endOverrides:{...s.endOverrides,[k]:end}};
+}
+export function setShiftHours(s:State,k:string,start:string|null,end:string|null):State{
+ const base=plannedShiftTimes(s,k);
+ if(!base)throw Error('Plan eerst een shift voor deze werkdag.');
+ const startTime=start??base[0],endTime=end??base[1];
+ if(!validClock(startTime)||!validClock(endTime))throw Error('Vul een geldig start- en einduur in.');
+ if(startTime>=endTime)throw Error('Kies een einduur na het startuur.');
+ const startOverride=startTime===base[0]?null:startTime;
+ const endOverride=endTime===base[1]?null:endTime;
+ const startChanged=(s.startOverrides?.[k]??null)!==startOverride;
+ const endChanged=(s.endOverrides?.[k]??null)!==endOverride;
+ if(!startChanged&&!endChanged)return s;
+ return {
+  ...s,
+  ...(startChanged?{startOverrides:{...s.startOverrides,[k]:startOverride}}:{}),
+  ...(endChanged?{endOverrides:{...s.endOverrides,[k]:endOverride}}:{}),
+ };
 }
 
 /** Whole-week commands deliberately stop at legacy conflicting month presets until the user chooses one. */

@@ -17,3 +17,10 @@ test('backup merge retains absence overlays and existing local choice',()=>{cons
 test('zotte shift round-trips via backup without replacing existing planning',()=>{const incoming={...initial(),weeks:{'2026-12-07':'zotte'},days:{'2026-12-07':{s:1,shift:'zotte'}}};const merged=mergeBackup(initial(),JSON.stringify(incoming));assert.equal(merged.weeks['2026-12-07'],'zotte');assert.equal(merged.days['2026-12-07'].shift,'zotte')});
 
 test('backup merge retains local early-end choices, including explicit reset, and notification settings',()=>{const current={...initial(),endOverrides:{'2026-12-01':null},notificationPrefs:{leads:[30],session:true,budget:false,shiftLead:15}};const incoming={...initial(),endOverrides:{'2026-12-01':'14:00','2026-12-02':'15:00'},notificationPrefs:{leads:[90],session:false,budget:true,shiftLead:0}};const merged=mergeBackup(current,JSON.stringify(incoming));assert.equal(merged.endOverrides?.['2026-12-01'],null);assert.equal(merged.endOverrides?.['2026-12-02'],'15:00');assert.deepEqual(merged.notificationPrefs,current.notificationPrefs)});
+
+test('backup merge restores missing start times and honors an explicit local reset',()=>{
+ const current={...initial(),startOverrides:{'2026-12-01':null}};
+ const incoming={...initial(),startOverrides:{'2026-12-01':'09:00','2026-12-02':'10:00'}};
+ const merged=mergeBackup(current,JSON.stringify(incoming));
+ assert.deepEqual(merged.startOverrides,{'2026-12-01':null,'2026-12-02':'10:00'});
+});
