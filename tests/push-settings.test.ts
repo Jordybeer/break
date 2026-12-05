@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createElement, type ComponentProps} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {WebPushSettings} from '../src/web-push';
+import {needsPushHomeScreen,WebPushSettings} from '../src/web-push';
 
 type Push = ComponentProps<typeof WebPushSettings>['push'];
 const noop = async () => {};
@@ -10,7 +10,7 @@ const noop = async () => {};
 function settings(overrides: Partial<Push> = {}) {
  return renderToStaticMarkup(createElement(WebPushSettings, {push:{
   replacesLocal:false,enabled:false,removing:false,availability:'ready',feedback:'off',
-  permissionDenied:false,busy:false,message:'',enable:noop,disable:noop,test:noop,...overrides,
+  permissionDenied:false,busy:false,message:'',enable:noop,disable:noop,test:noop,retry:noop,...overrides,
  }}));
 }
 
@@ -47,4 +47,20 @@ test('the test action appears once there is a push registration', () => {
  assert.match(registered,/Pushmeldingen staan aan/);
  assert.match(registered,/<button type="button" class="smallbtn">Testmelding sturen<\/button>/);
  assert.doesNotMatch(registered,/Meldingen aanzetten/);
+});
+
+test('shows a retry action for enabled push that could not be scheduled',()=>{
+ const pending=settings({enabled:true,feedback:'pending'});
+ assert.match(pending,/Meldingen worden opnieuw ingepland/);
+ assert.match(pending,/>Opnieuw proberen<\/button>/);
+ assert.doesNotMatch(settings({enabled:true,feedback:'ready'}),/>Opnieuw proberen<\/button>/);
+});
+
+test('desktop-mode iPad Safari gets the install guide while installed web apps can subscribe',()=>{
+ assert.equal(needsPushHomeScreen({userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X)',standalone:false},false),true);
+ assert.equal(needsPushHomeScreen({userAgent:'Mozilla/5.0 (iPad)'},false),true);
+ assert.equal(needsPushHomeScreen({userAgent:'Mozilla/5.0 (iPhone)',standalone:true},false),false);
+ assert.equal(needsPushHomeScreen({userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X)'},false),false);
+ assert.equal(needsPushHomeScreen({userAgent:'Mozilla/5.0 (Android)'},false),false);
+ assert.match(settings({availability:'home-screen'}),/iPhone of iPad/);
 });

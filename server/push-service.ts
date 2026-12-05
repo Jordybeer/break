@@ -9,9 +9,13 @@ const PROBE_DELAYS = [1, 5, 10, 30, 60];
 const PROBE_WINDOW_MS = 30_000;
 const MAX_CLAIMS_PER_DAY = 100;
 const MAX_ATTEMPTS = 5;
+const MAX_PROVIDER_ATTEMPTS = 3;
 
 interface StoredJob extends PushJob {
   deliveryId: string;
+  attempts?: number;
+  inFlight?: boolean;
+  retryAt?: number;
 }
 
 interface PushProbe {
@@ -55,6 +59,20 @@ export interface DeviceStore {
   remove(key: string, version: string): Promise<boolean>;
 }
 
+type SendResult = number | { status: number; retryAfterSeconds: number } | { error: "timeout" | "network" };
+
+function providerStatusOf(result: SendResult) {
+  return typeof result === "number" ? result : "status" in result ? result.status : undefined;
+}
+
+function providerRetryAt(result: SendResult, attempts: number, time: number) {
+  const status = providerStatusOf(result);
+  if (attempts >= MAX_PROVIDER_ATTEMPTS || !status || ![429, 500, 502, 503, 504].includes(status)) return null;
+  const backoff = (status === 429 ? 5 : 3) * 2 ** (attempts - 1);
+  const retryAfter = typeof result === "object" && "retryAfterSeconds" in result ? result.retryAfterSeconds : 0;
+  return time + Math.max(backoff, retryAfter) * 1000;
+}
+
 interface Dependencies {
   origin: string;
   publicKey: string;
@@ -62,7 +80,7 @@ interface Dependencies {
   now(): number;
   store: DeviceStore;
   enqueue(message: QueueMessage, dueAt: number, expiresAt: number): Promise<void>;
-  send(subscription: Subscription, payload: PushPayload): Promise<number | { error: "timeout" | "network" }>;
+  send(subscription: Subscription, payload: PushPayload): Promise<SendResult>;
 }
 
 export function pushResponse(body: object, status = 200) {
@@ -101,6 +119,10 @@ function toQueueMessage(value: unknown): QueueMessage | null {
 }
 
 export class JobNotDue extends Error {}
+
+export class RetryPushDelivery extends Error {
+  constructor(readonly afterSeconds: number) { super("Temporary push refusal"); }
+}
 
 type FailureStep = "registration_read" | "registration_write" | "registration_delete" | "registration_version" | "queue_publish";
 
@@ -170,8 +192,8 @@ export function createPushService({ origin, publicKey, testAccessHash, now, stor
     } catch {
       result = { error: "network" };
     }
-    const providerStatus = typeof result === "number" ? result : undefined;
-    const providerError = typeof result === "object" ? result.error : undefined;
+    const providerStatus = providerStatusOf(result);
+    const providerError = typeof result === "object" && "error" in result ? result.error : undefined;
     const status = providerStatus !== undefined && providerStatus >= 200 && providerStatus < 300 ? "accepted" : "rejected";
     const finished = await changeProbe(deviceId, current =>
       current.deliveryId === deliveryId ? { ...current, status, providerStatus, providerError } : null,
@@ -264,7 +286,7 @@ export function createPushService({ origin, publicKey, testAccessHash, now, stor
 
   async function publish(deviceId: string, jobs: StoredJob[]) {
     const time = now();
-    await pushStep("queue_publish", () => Promise.all(jobs.filter((job) => job.expiresAt > time).map((job) =>
+    await pushStep("queue_publish", () => Promise.all(jobs.filter((job) => !job.inFlight && job.expiresAt > time).map((job) =>
       enqueue({ deviceId, jobId: job.deliveryId }, job.dueAt, job.expiresAt),
     )));
   }
@@ -272,7 +294,7 @@ export function createPushService({ origin, publicKey, testAccessHash, now, stor
   async function deliver(deviceId: string, device: Device, payload: PushPayload) {
     if (payload.expiresAt <= now()) return 408;
     const result = await send(device.subscription, payload);
-    if (result === 404 || result === 410) {
+    if (providerStatusOf(result) === 404 || providerStatusOf(result) === 410) {
       for (let i = 0; i < MAX_ATTEMPTS; i++) {
         const current = await store.get(deviceId);
         if (!current || await store.remove(deviceId, current.version)) return 410;
@@ -315,11 +337,14 @@ export function createPushService({ origin, publicKey, testAccessHash, now, stor
           body: "Meldingen werken op dit toestel.",
           expiresAt: time + TEST_EXPIRY_MS,
         });
-        if (typeof result === "object") return error(503, result.error === "timeout" ? "provider_timeout" : "provider_network");
-        if (result === 410) return error(410, "unregistered");
-        return result >= 200 && result < 300
+        if (typeof result === "object" && "error" in result) {
+          return error(503, result.error === "timeout" ? "provider_timeout" : "provider_network");
+        }
+        const status = typeof result === "number" ? result : result.status;
+        if (status === 410) return error(410, "unregistered");
+        return status >= 200 && status < 300
           ? pushResponse({ ok: true })
-          : pushResponse({ error: "provider_rejected", providerStatus: result }, 503);
+          : pushResponse({ error: "provider_rejected", providerStatus: status }, 503);
       }
       if (jobs && typeof revision === "number") {
         if (revision < device.revision) return pushResponse({ ok: true });
@@ -330,12 +355,13 @@ export function createPushService({ origin, publicKey, testAccessHash, now, stor
         }
 
         const claimed = keepClaims(device, time);
-        const desired = jobs.filter((job) => !claimed.some((claim) => claim.id === job.id));
-        const scheduled = desired.map((job) => {
+        const scheduled = jobs.flatMap((job) => {
           const matching = device.jobs.find((old) =>
-            old.id === job.id && old.dueAt === job.dueAt && old.expiresAt === job.expiresAt,
+            old.id === job.id && old.dueAt === job.dueAt && old.expiresAt === job.expiresAt &&
+            old.kind === job.kind && old.title === job.title && old.body === job.body,
           );
-          return { ...job, deliveryId: matching?.deliveryId ?? randomUUID() };
+          if (claimed.some((claim) => claim.id === job.id)) return matching?.inFlight ? [matching] : [];
+          return [matching ?? { ...job, deliveryId: randomUUID() }];
         });
         if (!await store.set(deviceId, { ...device, revision, jobs: scheduled, claimed }, current.version)) continue;
         await publish(deviceId, scheduled);
@@ -375,6 +401,25 @@ export function createPushService({ origin, publicKey, testAccessHash, now, stor
     }
   }
 
+  async function finishDelivery(deviceId: string, jobId: string, retryAt: number | null) {
+    for (let i = 0; i < MAX_ATTEMPTS; i++) {
+      const current = await store.get(deviceId);
+      const job = current?.value.jobs.find(pending => pending.deliveryId === jobId);
+      if (!current || !job?.inFlight) return false;
+      const device = current.value;
+      const retry = retryAt !== null && Math.max(retryAt, now()) < job.expiresAt;
+      const updated: Device = {
+        ...device,
+        jobs: device.jobs.flatMap(pending => pending.deliveryId !== jobId
+          ? [pending]
+          : retry ? [{...job, inFlight: false, retryAt}] : []),
+        claimed: retry ? device.claimed.filter(claim => claim.id !== job.id) : device.claimed,
+      };
+      if (await store.set(deviceId, updated, current.version)) return retry;
+    }
+    throw new PushStepError("registration_write");
+  }
+
   async function dispatch(input: unknown) {
     const message = toQueueMessage(input);
     if (!message) return;
@@ -389,19 +434,26 @@ export function createPushService({ origin, publicKey, testAccessHash, now, stor
       }
       const job = device.jobs.find((pending) => pending.deliveryId === jobId);
       const time = now();
-      if (!job || job.expiresAt <= time) return;
+      if (!job || job.inFlight || job.expiresAt <= time) return;
       if (job.dueAt > time) throw new JobNotDue();
+      if (job.retryAt && job.retryAt > time) throw new RetryPushDelivery(Math.ceil((job.retryAt - time) / 1000));
 
       const claimed = keepClaims(device, time);
       if (claimed.some((claim) => claim.id === job.id) || claimed.length >= MAX_CLAIMS_PER_DAY) return;
+      const attempts = (job.attempts ?? 0) + 1;
       const updated: Device = {
         ...device,
-        jobs: device.jobs.filter((pending) => pending.deliveryId !== jobId),
+        jobs: device.jobs.map(pending => pending.deliveryId === jobId
+          ? {...job, attempts, inFlight: true, retryAt: undefined} : pending),
         claimed: [...claimed, { id: job.id, at: time }],
       };
       if (!await store.set(deviceId, updated, current.version)) continue;
-      // Commit the claim before calling the provider. A timeout could otherwise send twice.
-      await deliver(deviceId, device, { id: job.id, title: job.title, body: job.body, expiresAt: job.expiresAt });
+      // Keep the claim on ambiguous failures. Only an explicit refusal can rearm a live job.
+      const result = await deliver(deviceId, device, { id: job.id, title: job.title, body: job.body, expiresAt: job.expiresAt });
+      const retryAt = providerRetryAt(result, attempts, now());
+      if (await finishDelivery(deviceId, jobId, retryAt) && retryAt !== null) {
+        throw new RetryPushDelivery(Math.max(1, Math.ceil((retryAt - now()) / 1000)));
+      }
       return;
     }
     throw new Error("Push claim conflict");

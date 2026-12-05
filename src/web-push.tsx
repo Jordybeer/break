@@ -41,10 +41,14 @@ export function browserPushDevice(){
   });
 }
 
+export function needsPushHomeScreen(nav:{userAgent:string;standalone?:boolean},displayStandalone:boolean){
+ const appleMobile=typeof nav.standalone==='boolean'||/iPhone|iPad|iPod/.test(nav.userAgent);
+ return appleMobile&&nav.standalone!==true&&!displayStandalone;
+}
+
 export function useWebPush(state:State, now:number){
  const supported='serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window&&'caches' in window;
- const standalone=('standalone' in navigator&&navigator.standalone===true)||window.matchMedia('(display-mode: standalone)').matches;
- const needsHomeScreen=navigator.userAgent.includes('iPhone')&&!standalone;
+ const needsHomeScreen=needsPushHomeScreen(navigator,window.matchMedia('(display-mode: standalone)').matches);
  const permissionDenied=supported&&Notification.permission==='denied';
  const device=useMemo(browserPushDevice,[]);
  const [record,setRecord]=useState(device.snapshot()),[availability,setAvailability]=useState<Availability>('checking');
@@ -152,6 +156,13 @@ export function useWebPush(state:State, now:number){
   finally{setRecord(device.snapshot());setBusy(false)}
  }
 
+ async function retry(){
+  if(!options||permissionDenied||busy)return;
+  setBusy(true);setMessage('');
+  try{await refresh(true,true)}
+  finally{setBusy(false)}
+ }
+
  async function test(){
   if(busy)return;
   setBusy(true);setMessage('');
@@ -159,21 +170,24 @@ export function useWebPush(state:State, now:number){
    await device.test();
    setMessage('Testmelding aangeboden. Kijk bij je meldingen.');
   }catch(error){
+   if(error instanceof PushApiError&&error.status===410)setFeedback('invalid');
    setMessage(error instanceof PushApiError&&error.status===429
     ?'Wacht even en probeer opnieuw.'
-    :'De testmelding is niet verstuurd. Probeer opnieuw.');
+    :error instanceof PushApiError&&error.providerStatus===429
+      ?'De pushdienst vraagt om even te wachten.'
+      :'De testmelding is niet verstuurd. Probeer opnieuw.');
   }finally{setRecord(device.snapshot());setBusy(false)}
  }
 
  return {
   replacesLocal:record!==null,enabled:record?.status==='active',removing:record?.status==='remove',
-  availability,feedback,permissionDenied,busy,message,enable,disable,test,
+  availability,feedback,permissionDenied,busy,message,enable,disable,test,retry,
  };
 }
 
 export function WebPushSettings({push}:{push:ReturnType<typeof useWebPush>}){
  if(push.availability==='home-screen')return <p className="muted notification-install">
-  Voor meldingen op je iPhone kies je in Safari <strong>Deel → Zet op beginscherm</strong>. Zet ‘Open als webapp’ aan als je die optie ziet. Open break. via het icoon en zet ze aan bij Instellingen → Meldingen.
+  Voor meldingen op iPhone of iPad kies je in Safari <strong>Deel → Zet op beginscherm</strong>. Zet ‘Open als webapp’ aan als je die optie ziet. Open break. via het icoon en zet ze aan bij Instellingen → Meldingen.
  </p>;
  const ready=push.availability==='ready'&&!push.permissionDenied;
  const title=push.removing?'Meldingen worden uitgeschakeld'
@@ -191,7 +205,10 @@ export function WebPushSettings({push}:{push:ReturnType<typeof useWebPush>}){
  return <div className="notification-delivery">
   <strong>{title}</strong>
   <p className="muted">{note}</p>
-  {push.enabled&&!push.permissionDenied&&push.feedback==='pending'&&<p className="muted" role="status">Meldingen worden opnieuw ingepland zodra dat lukt.</p>}
+  {push.enabled&&!push.permissionDenied&&push.feedback==='pending'&&<>
+   <p className="muted" role="status">Meldingen worden opnieuw ingepland zodra dat lukt.</p>
+   {ready&&<button type="button" className="smallbtn" disabled={push.busy} onClick={push.retry}>Opnieuw proberen</button>}
+  </>}
   {!push.enabled&&!push.permissionDenied&&push.feedback==='invalid'&&<p className="muted" role="status">De toestelregistratie is verlopen. Zet meldingen opnieuw aan.</p>}
   {push.enabled&&<div className="row">
    <button type="button" className="smallbtn" onClick={push.test} disabled={push.busy||!ready}>Testmelding sturen</button>

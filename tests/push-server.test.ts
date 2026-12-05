@@ -31,9 +31,11 @@ function setup(testEnabled = false) {
   let nextVersion = 0;
   let unavailable = false;
   let storageUnavailable = false;
-  let providerStatus = 201;
+  let providerStatus: Awaited<ReturnType<Parameters<typeof createPushService>[0]['send']>> = 201;
+  let afterSend: (() => Promise<void>) | undefined;
   const records = new Map<string, { version: string; value: Device }>();
   const queue = new Map<string, { message: QueueMessage; dueAt: number; expiresAt: number }>();
+  const targets: string[] = [];
   const delivered: Array<{ id: string; title: string; body: string; expiresAt: number }> = [];
   const service = createPushService({
     origin,
@@ -59,8 +61,10 @@ function setup(testEnabled = false) {
       if (unavailable) throw new Error("Synthetic queue outage");
       if (!queue.has(message.jobId)) queue.set(message.jobId, { message, dueAt, expiresAt });
     },
-    async send(_subscription, payload) {
+    async send(subscription, payload) {
+      targets.push(subscription.endpoint);
       delivered.push(payload);
+      await afterSend?.();
       return providerStatus;
     },
   });
@@ -86,11 +90,12 @@ function setup(testEnabled = false) {
     return post({ action: "sync", revision, jobs }, credential);
   }
   return {
-    ...service, post, subscribe, sync, records, queue, delivered,
+    ...service, post, subscribe, sync, records, queue, delivered, targets,
     goTo: (time: number) => { now = time; },
     setStorageUnavailable: (value: boolean) => { storageUnavailable = value; },
     setUnavailable: (value: boolean) => { unavailable = value; },
-    setProviderStatus: (value: number) => { providerStatus = value; },
+    setProviderStatus: (value: typeof providerStatus) => { providerStatus = value; },
+    onSend: (trigger?: () => Promise<void>) => { afterSend = trigger; },
   };
 }
 
@@ -371,4 +376,110 @@ test("distinguishes registration, queue and provider errors without sharing exce
   const test = await service.post({action:"test", id},credential);
   assert.equal(test.status, 503);
   assert.deepEqual(await test.json(), {error:"provider_rejected", providerStatus:429});
+});
+
+test("retries a temporary refusal before expiry and does not send an accepted message twice",async()=>{
+ const service=setup(),credential=await service.subscribe();
+ await service.sync(credential,1,[timer]);
+ const {message}=Array.from(service.queue.values())[0];
+ service.goTo(timer.dueAt);
+ service.setProviderStatus(503);
+ await assert.rejects(service.dispatch(message),/temporary push refusal/i);
+ assert.equal(service.delivered.length,1);
+ service.goTo(timer.dueAt+3000);
+ service.setProviderStatus(201);
+ await service.dispatch(message);
+ await service.dispatch(message);
+ assert.deepEqual(service.delivered.map(entry=>entry.id),[timer.id,timer.id]);
+});
+
+test("honors provider Retry-After and expires a warning instead of retrying it too late",async()=>{
+ const service=setup(),credential=await service.subscribe();
+ await service.sync(credential,1,[timer]);
+ const {message}=Array.from(service.queue.values())[0];
+ service.goTo(timer.dueAt);
+ service.setProviderStatus({status:429,retryAfterSeconds:8});
+ await assert.rejects(service.dispatch(message),{afterSeconds:8});
+ service.goTo(timer.dueAt+5000);
+ await assert.rejects(service.dispatch(message),{afterSeconds:3});
+ assert.equal(service.delivered.length,1);
+ service.goTo(timer.dueAt+8000);
+ service.setProviderStatus({status:429,retryAfterSeconds:60});
+ await service.dispatch(message);
+ service.goTo(timer.expiresAt+1);
+ await service.dispatch(message);
+ assert.equal(service.delivered.length,2);
+});
+
+test("a paused or cancelled alert cannot be revived by a failed delivery attempt",async()=>{
+ const service=setup(),credential=await service.subscribe();
+ await service.sync(credential,1,[timer]);
+ const {message}=Array.from(service.queue.values())[0];
+ service.goTo(timer.dueAt);
+ service.setProviderStatus(503);
+ service.onSend(async()=>{assert.equal((await service.sync(credential,2,[])).status,200)});
+ await service.dispatch(message);
+ service.onSend();
+ service.goTo(timer.dueAt+5000);
+ await service.dispatch(message);
+ assert.equal(service.delivered.length,1);
+});
+
+test("an uncertain delivery or permanent refusal cannot duplicate an alert",async()=>{
+ for(const failure of [{error:"timeout"} as const,400]){
+  const service=setup(),credential=await service.subscribe();
+  await service.sync(credential,1,[timer]);
+  const {message}=Array.from(service.queue.values())[0];
+  service.goTo(timer.dueAt);
+  service.setProviderStatus(failure);
+  await service.dispatch(message);
+  service.setProviderStatus(201);
+  service.goTo(timer.dueAt+5000);
+  await service.dispatch(message);
+  assert.equal(service.delivered.length,1);
+ }
+});
+
+test("limits regular provider retries to three total attempts",async()=>{
+ const service=setup(), credential=await service.subscribe();
+ await service.sync(credential,1,[timer]);
+ const {message}=Array.from(service.queue.values())[0];
+ service.setProviderStatus(503);
+ service.goTo(timer.dueAt);
+ await assert.rejects(service.dispatch(message),{afterSeconds:3});
+ service.goTo(timer.dueAt+3000);
+ await assert.rejects(service.dispatch(message),{afterSeconds:6});
+ service.goTo(timer.dueAt+9000);
+ await service.dispatch(message);
+ service.goTo(timer.dueAt+14_000);
+ await service.dispatch(message);
+ assert.equal(service.delivered.length,3);
+});
+
+test("regular retries are isolated across Apple, Google and Mozilla registrations",async()=>{
+ const service=setup();
+ const endpoints=[
+  'https://web.push.apple.com/apple-fixture',
+  'https://fcm.googleapis.com/fcm/send/google-fixture',
+  'https://updates.push.services.mozilla.com/wpush/v2/mozilla-fixture',
+ ];
+ const devices=[];
+ for(const endpoint of endpoints){
+  const registration=await service.post({action:'subscribe',subscription:{...subscription,endpoint}});
+  assert.equal(registration.status,200);
+  const {credential}=await registration.json();
+  devices.push(credential);
+  assert.equal((await service.sync(credential,1,[timer])).status,200);
+ }
+ const [apple,google,mozilla]=Array.from(service.queue.values(), item=>item.message);
+ service.goTo(timer.dueAt);
+ service.setProviderStatus(503);
+ await assert.rejects(service.dispatch(apple),{afterSeconds:3});
+ await service.sync(devices[0],2,[timer]);
+ service.setProviderStatus(201);
+ await service.dispatch(google);
+ await service.dispatch(mozilla);
+ service.goTo(timer.dueAt+3000);
+ await service.dispatch(apple);
+ assert.deepEqual(service.targets,[endpoints[0],endpoints[1],endpoints[2],endpoints[0]]);
 });

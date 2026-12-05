@@ -2,7 +2,7 @@ import { BlobPreconditionFailedError, del, get, put } from "@vercel/blob";
 import { CLOUD_EVENT_TYPE_V2BETA, QueueClient } from "@vercel/queue";
 import { sendNotification, WebPushError } from "web-push";
 import { getPushConfig, PUSH_TOPIC, queueTiming, signedQueueMessages } from "./push-configuration.js";
-import { createPushService, JobNotDue, PushStepError, pushResponse } from "./push-service.js";
+import { createPushService, JobNotDue, PushStepError, RetryPushDelivery, pushResponse } from "./push-service.js";
 import type { Device, DeviceStore } from "./push-service.js";
 
 const config = getPushConfig(process.env);
@@ -54,6 +54,13 @@ export function privateDeviceStore(auth: NonNullable<typeof config>["blob"], blo
   };
 }
 
+function retryAfterSeconds(value: unknown, now: number) {
+  if (typeof value !== "string") return undefined;
+  const text = value.trim();
+  const seconds = /^\d+$/.test(text) ? Number(text) : Math.ceil((Date.parse(text) - now) / 1000);
+  return Number.isSafeInteger(seconds) ? Math.max(0, seconds) : undefined;
+}
+
 function initialize(options: NonNullable<typeof config>) {
   const queue = new QueueClient({ telemetry: { isEnabled: false } });
   const signed = signedQueueMessages(options.vapid.privateKey);
@@ -84,7 +91,10 @@ function initialize(options: NonNullable<typeof config>) {
         return response.statusCode;
       } catch (error) {
         // Push provider errors may include the private endpoint and response body.
-        if (error instanceof WebPushError) return error.statusCode;
+        if (error instanceof WebPushError) {
+          const retryAfter = retryAfterSeconds(error.headers["retry-after"], Date.now());
+          return retryAfter === undefined ? error.statusCode : {status:error.statusCode,retryAfterSeconds:retryAfter};
+        }
         return { error: error instanceof Error && error.message === "Socket timeout" ? "timeout" : "network" };
       }
     },
@@ -95,13 +105,13 @@ function initialize(options: NonNullable<typeof config>) {
     try {
       await service.dispatch(message);
     } catch (error) {
-      if (error instanceof JobNotDue) throw error;
+      if (error instanceof JobNotDue || error instanceof RetryPushDelivery) throw error;
       throw new Error("Push state temporarily unavailable");
     }
   }, {
     retry: (error, { deliveryCount }) => deliveryCount >= 5
       ? { acknowledge: true }
-      : { afterSeconds: error instanceof JobNotDue ? 1 : 3 },
+      : { afterSeconds: error instanceof RetryPushDelivery ? error.afterSeconds : error instanceof JobNotDue ? 1 : 3 },
   });
   return { service, callback };
 }
