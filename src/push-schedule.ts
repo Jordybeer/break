@@ -1,8 +1,9 @@
 import {
- SESSION, alertTitle, datekey, dueAlerts, effectiveShiftTimes,
+ SESSION, datekey, dueAlerts, effectiveShiftTimes,
  notificationPrefs, pauseAlertTiming, timeAt, type State,
 } from './model';
-import {adviceDuration,nextPause} from './pause-advice';
+import {adviceClock,nextPause} from './pause-advice';
+import {pauseProposalNotification,pauseTimerNotification} from './notification-copy';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -23,7 +24,7 @@ export function pushCandidates(state:State, now:number):Candidate[]{
  const timing=pauseAlertTiming(state,now);
  if(state.active&&timing){
   const {start}=state.active;
-  const {limit,budget,beforeGoal,deadline}=timing;
+  const {budget,deadline}=timing;
   const source={...state,alerts:[]};
   const candidates=new Map<number,Candidate>();
   // Use the same thresholds and precedence as the in-app reminders.
@@ -34,7 +35,7 @@ export function pushCandidates(state:State, now:number):Candidate[]{
    const alert=dueAlerts(source,dueAt).find(([key])=>id===key);
    if(alert)candidates.set(dueAt,{
     key:`timer:${start}:${id}`,kind:'timer',dueAt,expiresAt:Math.floor(expiresAt),
-    title:alertTitle(id,limit,beforeGoal),body:alert[2],
+    ...pauseTimerNotification(id,start,timing),
    });
   }
   return [...candidates.values()];
@@ -52,14 +53,14 @@ export function pushCandidates(state:State, now:number):Candidate[]{
   // A single instant is still useful in Vandaag, but too brief for background delivery.
   if(expiresAt-advice.reminderStart>=5_000)candidates.push({
    key:`pause:${day}:${advice.anchor}`,kind:'pause',dueAt:advice.reminderStart,expiresAt,
-   title:'Goed moment voor een pauze',body:`Nu past een pauze van ${adviceDuration(advice.durationSeconds)}.`,
+   ...pauseProposalNotification(advice),
   });
  }
  if(prefs.shiftLead&&state.shiftNoticeDay!==day){
   const dueAt=Math.max(start,end-prefs.shiftLead*MINUTE);
   candidates.push({
    key:`shift:${day}`,kind:'shift',dueAt,expiresAt:Math.min(end,dueAt+5*MINUTE),
-   title:'Bijna klaar!',body:'Je shift zit er bijna op.',
+   title:'Bijna klaar!',body:'Je shift eindigt om '+adviceClock(end)+'.',
   });
  }
  return candidates;

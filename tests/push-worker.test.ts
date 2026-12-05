@@ -59,6 +59,7 @@ test('push worker recognises one authorised message, including across worker res
  sw.start();
  await sw.push(payload);
  assert.equal(sw.notifications.length,1);
+ assert.equal(sw.notifications[0].options.body,payload.body);
  assert.match(JSON.stringify(sw.notifications[0]),/Goed moment voor een pauze/);
 });
 
@@ -112,4 +113,16 @@ test('ordinary notification taps still open Today without a diagnostic receipt',
  await sw.click();
  assert.deepEqual(sw.opened,['/']);
  assert.equal(await sw.receipt(),undefined);
+});
+
+test('shows actual receipt time for a test push without changing the permit payload',async()=>{
+ const sw=worker(),payload={id,title:'Testmelding',body:'Meldingen werken op dit toestel.',expiresAt:now+30_000};
+ const receipt=now+11_000;
+ sw.goTo(receipt);
+ sw.permit({[id]:{expiresAt:now+60_000,test:true}});
+ await sw.push(payload);
+ const clock=new Date(receipt).toLocaleTimeString('nl-BE',{
+  hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23',
+ });
+ assert.equal(sw.notifications[0].options.body,'Meldingen werken op dit toestel. Ontvangen om '+clock+'.');
 });

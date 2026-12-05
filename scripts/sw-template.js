@@ -66,8 +66,11 @@ self.addEventListener('push',event=>{
   const expiration=String(message.expiresAt);
   await cache.put(seen,permit.probe?probeReceipt('received'):new Response(expiration));
   try{
+   const received=permit.test?' Ontvangen om '+new Date(Date.now()).toLocaleTimeString('nl-BE',{
+    hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23',
+   })+'.':'';
    await self.registration.showNotification(message.title,{
-    body:message.body,tag:'break-push-'+message.id,icon:'/icon-192.png',renotify:false,
+    body:message.body+received,tag:'break-push-'+message.id,icon:'/icon-192.png',renotify:false,
     ...(permit.probe&&{data:{probeId:message.id}}),
    });
   }catch(error){

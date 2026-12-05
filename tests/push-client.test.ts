@@ -30,7 +30,8 @@ test('plan one valid pause and shift reminder without exposing model keys or rec
  ]);
  assert.deepEqual(Object.keys(jobs[0]),['id','kind','dueAt','expiresAt','title','body']);
  assert.equal(jobs[0].title,'Goed moment voor een pauze');
- assert.match(jobs[0].body,/7 min/);
+ assert.equal(jobs[0].body,'Nu past een pauze van 7 min. Start uiterlijk om 11:23.');
+ assert.equal(jobs[1].body,'Je shift eindigt om 12:30.');
 });
 
 test('use the same random ID after reopen and keep a live submitted job until expiry',()=>{
@@ -68,15 +69,18 @@ test('schedule the selected lead before an accepted eight-minute goal and retain
  const first=materializePushJobs(pushCandidates(active,now),{},now,ids());
  assert.deepEqual(first.jobs.map(job=>[job.dueAt-now,job.expiresAt-now]),[[450000,480000],[600000,630000]]);
  assert.equal(first.jobs[0].title,'Voorgestelde tijd bijna voorbij');
- assert.equal(first.jobs[0].body,'Nog 30 sec.');
+ assert.equal(first.jobs[0].body,'Je voorgestelde pauze van 8 min loopt af om 09:47.');
+ assert.equal(first.jobs[1].body,'Je pauze begon om 09:39.');
  assert.deepEqual(materializePushJobs(pushCandidates(active,now+455000),first.keys,now+455000,ids()).jobs,first.jobs);
  assert.deepEqual(materializePushJobs(pushCandidates(active,now+480000),first.keys,now+480000,ids()).jobs,first.jobs.slice(1));
  const manual=toggle(state,now);
  assert.equal(pushCandidates(manual,now)[0].dueAt-now,570000);
+ assert.equal(pushCandidates(manual,now)[0].body,'Om 09:49 bereik je 10 min pauze.');
  // After a budget change the earlier hard limit still takes precedence.
  const short=toggle({...planned,notificationPrefs:state.notificationPrefs},now,480);
  assert.equal(pushCandidates(short,now)[0].dueAt-now,390000);
  assert.equal(pushCandidates(short,now)[0].title,'Bijna aan je pauzelimiet');
+ assert.equal(pushCandidates(short,now)[0].body,'Om 09:46 is je pauzetijd voor vandaag op.');
 });
 
 test('the six-minute break that still fits before lunch warns after five and a half minutes',()=>{
@@ -219,4 +223,16 @@ test('keeps failures from the normal test and rescheduling in the private diagno
  assert.match(report,/Gewone meldingen inplannen · HTTP 503/);
  assert.match(report,/Test vanuit Instellingen · HTTP 503/);
  assert.doesNotMatch(report,/opaque-device-credential/);
+});
+
+test('timer copy uses the exact promised duration and the time of the real daily limit',()=>{
+ const now=at('09:39')+11_000;
+ const state:State={...initial(),notificationPrefs:{leads:[30],session:true,budget:true,shiftLead:0}};
+ const active=toggle(state,now,292);
+ const before=pushCandidates(active,now)[0];
+ assert.equal(before.body,'Je voorgestelde pauze van 4 min 52 sec loopt af om 09:44:03.');
+ assert.equal(before.dueAt,now+262_000);
+ const short=toggle({...planned,notificationPrefs:state.notificationPrefs},now,480);
+ const hard=pushCandidates(short,now).find(job=>job.title==='Je 15 minuten zijn op');
+ assert.equal(hard?.body,'Om 09:46:11 was je pauzetijd voor vandaag op.');
 });
