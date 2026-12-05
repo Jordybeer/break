@@ -2,29 +2,39 @@ import { BlobPreconditionFailedError, del, get, put } from "@vercel/blob";
 import { CLOUD_EVENT_TYPE_V2BETA, QueueClient } from "@vercel/queue";
 import { sendNotification, WebPushError } from "web-push";
 import { getPushConfig, PUSH_TOPIC, queueTiming, signedQueueMessages } from "./push-configuration.js";
-import { createPushService, JobNotDue, pushResponse } from "./push-service.js";
+import { createPushService, JobNotDue, PushStepError, pushResponse } from "./push-service.js";
 import type { Device, DeviceStore } from "./push-service.js";
 
 const config = getPushConfig(process.env);
 
-function privateDeviceStore(auth: NonNullable<typeof config>["blob"]): DeviceStore {
+function requireDeviceVersion(version: string): string {
+  if (!version.trim() || /^W\//i.test(version.trim())) throw new PushStepError("registration_version");
+  return version;
+}
+
+export function privateDeviceStore(auth: NonNullable<typeof config>["blob"], blob = { get, put, del }): DeviceStore {
   const path = (key: string) => "break-polish-web-push/v1/devices/" + key + ".json";
   return {
     async get(key) {
-      const result = await get(path(key), { ...auth, access: "private", useCache: false });
+      // Conditional mutations need the version for the uncompressed stored representation.
+      const result = await blob.get(path(key), {
+        ...auth, access: "private", useCache: false,
+        headers: { "accept-encoding": "identity" },
+      });
       if (!result || result.statusCode !== 200 || !result.stream) return null;
-      return { version: result.blob.etag, value: await new Response(result.stream).json() as Device };
+      const value = await new Response(result.stream).json() as Device;
+      return { version: requireDeviceVersion(result.blob.etag), value };
     },
     async set(key, value, version) {
       try {
-        await put(path(key), JSON.stringify(value), {
+        await blob.put(path(key), JSON.stringify(value), {
           ...auth,
           access: "private",
           contentType: "application/json",
           addRandomSuffix: false,
           allowOverwrite: version !== null,
           ttlDays: 30,
-          ...(version && { ifMatch: version }),
+          ...(version === null ? {} : { ifMatch: requireDeviceVersion(version) }),
         });
         return true;
       } catch (error) {
@@ -34,7 +44,7 @@ function privateDeviceStore(auth: NonNullable<typeof config>["blob"]): DeviceSto
     },
     async remove(key, version) {
       try {
-        await del(path(key), { ...auth, ifMatch: version });
+        await blob.del(path(key), { ...auth, ifMatch: requireDeviceVersion(version) });
         return true;
       } catch (error) {
         if (error instanceof BlobPreconditionFailedError) return false;

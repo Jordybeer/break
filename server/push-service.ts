@@ -102,16 +102,17 @@ function toQueueMessage(value: unknown): QueueMessage | null {
 
 export class JobNotDue extends Error {}
 
-type FailureStep = "registration_read" | "registration_write" | "registration_delete" | "queue_publish";
+type FailureStep = "registration_read" | "registration_write" | "registration_delete" | "registration_version" | "queue_publish";
 
-class PushStepError extends Error {
+export class PushStepError extends Error {
   constructor(readonly step: FailureStep) { super(step); }
 }
 
 async function pushStep<T>(step: FailureStep, operation: () => Promise<T>): Promise<T> {
   try {
     return await operation();
-  } catch {
+  } catch (error) {
+    if (error instanceof PushStepError) throw error;
     throw new PushStepError(step);
   }
 }

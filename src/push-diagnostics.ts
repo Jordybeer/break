@@ -13,7 +13,7 @@ const STEPS={
 const codes=new Set([
  'unknown','network','locked','unauthorized','unregistered','try_later','try_again','test_pending',
  'invalid_origin','invalid_request','invalid_action','invalid_delay','invalid_test','invalid_id','invalid_schedule',
- 'push_unavailable','registration_read','registration_write','registration_delete','queue_publish',
+ 'push_unavailable','registration_read','registration_write','registration_delete','registration_version','queue_publish',
  'provider_rejected','provider_network','provider_timeout','worker_permit','display_error','expired',
 ]);
 type Storage=Pick<typeof localStorage,'getItem'|'setItem'>;
