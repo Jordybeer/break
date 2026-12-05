@@ -176,3 +176,26 @@ test('reduced motion makes a week change instant and keeps cancellation', async 
   await hasWeek(page, '7–13 dec');
   assert.ok(Math.abs(await displayOffset(page)) <= 1);
 });
+
+test('month details only render the active section and keep week navigation independent', async t => {
+  const { page } = await open(t, { width: 320, theme: 'dark', reduced: true });
+  const history = button(page, 'Historiek'), more = button(page, 'Meer cijfers');
+  const log = page.locator('#insights-history .log');
+  assert.equal(await log.count(), 0, 'collapsed history is not mounted');
+  assert.equal(await page.locator('#insights-more .insights-facts').count(), 0);
+  await history.press('Enter');
+  await log.first().waitFor();
+  assert.equal(await log.count(), 2);
+  assert.equal(await history.getAttribute('aria-expanded'), 'true');
+  await more.press('Space');
+  await log.first().waitFor({ state: 'detached' });
+  assert.equal(await history.getAttribute('aria-expanded'), 'false');
+  assert.equal(await more.getAttribute('aria-expanded'), 'true');
+  assert.equal(await more.evaluate(node => document.activeElement === node), true);
+  await more.press('Space');
+  assert.equal(await more.getAttribute('aria-expanded'), 'false');
+  await button(page, 'Vorige maand').click();
+  assert.match(await page.locator('.insights-month h2').innerText(), /november 2026/i);
+  await hasWeek(page, initialWeek);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+});

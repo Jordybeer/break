@@ -18,7 +18,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-import {useEffect,useImperativeHandle,useMemo,useRef,useState,type CSSProperties,type PointerEvent,type Ref} from 'react';
+import {memo,useEffect,useImperativeHandle,useMemo,useRef,useState,type CSSProperties,type PointerEvent,type Ref} from 'react';
 import {animate,motion,useMotionValue,useMotionValueEvent,useReducedMotion,useTransform} from 'motion/react';
 import {Bar,BarChart,CartesianGrid,Rectangle,ReferenceDot,ReferenceLine,ResponsiveContainer,XAxis,YAxis} from 'recharts';
 import {dateOf} from './model';
@@ -80,7 +80,7 @@ function WeekSlide({week,getWeek,selected,active,onSelect,onTap}:{
  </div>;
 }
 
-export default function PauseChart({ref,week,getWeek,selected,onSelect,onMoveWeek}:{
+const PauseChart=memo(function PauseChart({ref,week,getWeek,selected,onSelect,onMoveWeek}:{
  ref:Ref<PauseChartActions>;week:number;getWeek:(week:number)=>WeekData;selected:number;
  onSelect:(weekday:number)=>void;onMoveWeek:(week:number)=>void;
 }){
@@ -186,4 +186,6 @@ export default function PauseChart({ref,week,getWeek,selected,onSelect,onMoveWee
    </motion.div>
   </div>
  </div>;
-}
+});
+
+export default PauseChart;
