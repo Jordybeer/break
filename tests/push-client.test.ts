@@ -207,3 +207,16 @@ test('keeps an hour-long diagnostic permit after reopen and removes it when noti
  await f.reopen().disable();
  assert.deepEqual(f.permits(),{});
 });
+
+test('keeps failures from the normal test and rescheduling in the private diagnostics',async()=>{
+ const f=fakeDevice();
+ await f.device.enable(Promise.resolve(f.subscription));
+ f.offline(true);
+ assert.equal(await f.device.reconcile(()=>planned),'pending');
+ await assert.rejects(f.device.test(),PushApiError);
+ const {pushErrorReport,readPushErrors}=await import('../src/push-diagnostics');
+ const report=pushErrorReport(readPushErrors({getItem:key=>f.storage.get(key)??null,setItem:(key,value)=>{f.storage.set(key,value)}}),'granted');
+ assert.match(report,/Gewone meldingen inplannen · HTTP 503/);
+ assert.match(report,/Test vanuit Instellingen · HTTP 503/);
+ assert.doesNotMatch(report,/opaque-device-credential/);
+});

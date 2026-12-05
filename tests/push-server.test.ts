@@ -30,6 +30,7 @@ function setup(testEnabled = false) {
   let now = baseTime;
   let nextVersion = 0;
   let unavailable = false;
+  let storageUnavailable = false;
   let providerStatus = 201;
   const records = new Map<string, { version: string; value: Device }>();
   const queue = new Map<string, { message: QueueMessage; dueAt: number; expiresAt: number }>();
@@ -40,7 +41,10 @@ function setup(testEnabled = false) {
     testAccessHash: testEnabled ? createHash("sha256").update(testCode).digest("hex") : undefined,
     now: () => now,
     store: {
-      async get(key) { return structuredClone(records.get(key) ?? null); },
+      async get(key) {
+        if (storageUnavailable) throw new Error("sensitive-example must not be exposed");
+        return structuredClone(records.get(key) ?? null);
+      },
       async set(key, value, version) {
         if ((records.get(key)?.version ?? null) !== version) return false;
         records.set(key, { version: String(++nextVersion), value: structuredClone(value) });
@@ -84,6 +88,7 @@ function setup(testEnabled = false) {
   return {
     ...service, post, subscribe, sync, records, queue, delivered,
     goTo: (time: number) => { now = time; },
+    setStorageUnavailable: (value: boolean) => { storageUnavailable = value; },
     setUnavailable: (value: boolean) => { unavailable = value; },
     setProviderStatus: (value: number) => { providerStatus = value; },
   };
@@ -344,4 +349,26 @@ test('queues each supported push-test delay and rejects unlisted delays',async()
   await service.dispatch(entry.message);
   assert.ok(service.delivered.some(message=>message.id===probeId));
  }
+});
+
+test("distinguishes registration, queue and provider errors without sharing exception details", async () => {
+  const service = setup(true), page = testPage(service);
+  const credential = await service.subscribe(), cookie = await page.login();
+  service.setStorageUnavailable(true);
+  for (const response of [
+    await service.sync(credential, 1, [timer]),
+    await page.request({action:"status"}, cookie, credential),
+  ]) {
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), {error:"registration_read"});
+  }
+  service.setStorageUnavailable(false);
+  service.setUnavailable(true);
+  const queue = await service.sync(credential, 1, [timer]);
+  assert.equal(queue.status, 503);
+  assert.deepEqual(await queue.json(), {error:"queue_publish"});
+  service.setProviderStatus(429);
+  const test = await service.post({action:"test", id},credential);
+  assert.equal(test.status, 503);
+  assert.deepEqual(await test.json(), {error:"provider_rejected", providerStatus:429});
 });

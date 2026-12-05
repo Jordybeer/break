@@ -1,6 +1,7 @@
 import {useCallback,useEffect,useMemo,useState,type FormEvent} from 'react';
 import {PUSH_CACHE,PUSH_SEEN} from './push-device';
 import {browserPushDevice} from './web-push';
+import {PushApiError as TestError,pushApiError,pushErrorReport,readPushErrors,recordPushError,type DiagnosticStep} from './push-diagnostics';
 
 type Access='checking'|'locked'|'ready'|'unavailable';
 type Mode='direct'|'scheduled';
@@ -13,8 +14,8 @@ type Receipt='received'|'shown'|'display_error'|'opened'|null;
 const SEEN_PROBE_KEY='break-test-seen-probe';
 const delayLabel=(minutes:number)=>minutes===1?'1 minuut':minutes===60?'1 uur':minutes+' minuten';
 
-class TestError extends Error {
- constructor(readonly status:number){super('Pushtest mislukt')}
+function recentErrors(){
+ try{return readPushErrors(localStorage)}catch{return []}
 }
 
 async function request(body?:object,credential?:string){
@@ -25,8 +26,8 @@ async function request(body?:object,credential?:string){
    headers:{...(body?{'Content-Type':'application/json'}:{}),...(credential?{Authorization:'Bearer '+credential}:{})},
    body:body?JSON.stringify(body):undefined,
   });
- }catch{throw new TestError(0)}
- if(!response.ok)throw new TestError(response.status);
+ }catch{throw new TestError(0,'network')}
+ if(!response.ok)throw await pushApiError(response);
  return response.json();
 }
 
@@ -75,6 +76,11 @@ export default function PushTestPage(){
  const [receipt,setReceipt]=useState<Receipt>(null);
  const [message,setMessage]=useState(''),[busy,setBusy]=useState(false);
  const [now,setNow]=useState(Date.now);
+ const [errors,setErrors]=useState(recentErrors),[copyMessage,setCopyMessage]=useState('');
+ const permission=typeof Notification==='undefined'?'unavailable':Notification.permission;
+ const remember=useCallback((step:DiagnosticStep,error:unknown,time=Date.now())=>{
+  try{setErrors(recordPushError(localStorage,step,error,time))}catch{}
+ },[]);
  const pending=trace.status==='queued'||trace.status==='sending';
  const testDelay=trace.mode==='scheduled'&&trace.dueAt!==undefined&&trace.startedAt!==undefined
   ?delayLabel((trace.dueAt-trace.startedAt)/60_000):null;
@@ -97,8 +103,14 @@ export default function PushTestPage(){
   const marker=next.id?await caches.open(PUSH_CACHE)
    .then(cache=>cache.match(PUSH_SEEN+next.id)).catch(()=>undefined):undefined;
   const status=marker?.headers.get('x-break-probe');
+  if(next.status==='rejected'){
+   const code=next.providerError==='timeout'?'provider_timeout':next.providerError==='network'?'provider_network':'provider_rejected';
+   remember('probe_delivery',new TestError(0,code,next.providerStatus),next.dispatchedAt??next.dueAt);
+  }else if(next.status==='queue_error')remember('probe_scheduled',new TestError(0,'queue_publish'),next.startedAt);
+  else if(next.status==='expired')remember('probe_delivery',new TestError(0,'expired'),next.expiresAt);
+  if(status==='display_error')remember('probe_worker',new TestError(0,'display_error'),next.dispatchedAt);
   setReceipt(status==='shown'||status==='received'||status==='display_error'||status==='opened'?status:marker?'received':null);
- },[]);
+ },[remember]);
 
  const refresh=useCallback(async()=>{
   setNow(Date.now());
@@ -130,9 +142,10 @@ export default function PushTestPage(){
    const code=error instanceof TestError?error.status:0;
    if(code===401)setAccess('locked');
    if(code===410)setRegistered(false);
+   if(code!==401)remember('probe_status',error);
    setDeviceNote(problem(error));
   }
- },[applyTrace,device]);
+ },[applyTrace,device,remember]);
 
  useEffect(()=>{
   if(access!=='ready')return;
@@ -182,14 +195,24 @@ export default function PushTestPage(){
     let credential:string;
     const delay=mode==='scheduled'?delayMinutes:0;
     try{credential=await device.allowProbe(id,delay)}
-    catch{setMessage('De browser kon de test niet klaarzetten voor de service worker.');return}
+    catch{remember('probe_worker',new TestError(0,'worker_permit'));setMessage('De browser kon de test niet klaarzetten voor de service worker.');return}
     await applyTrace(await request({action,mode,id,...(delay&&{delayMinutes:delay})},credential));
    }
   }catch(error){
+   remember(action==='cancel'?'probe_cancel':mode==='scheduled'?'probe_scheduled':'probe_direct',error);
    setMessage(problem(error));
    if(error instanceof TestError&&error.status===401)setAccess('locked');
    if(error instanceof TestError&&error.status===410)setRegistered(false);
   }finally{setBusy(false)}
+ }
+
+ async function copyErrors(){
+  const latest=recentErrors();
+  setErrors(latest);
+  try{
+   await navigator.clipboard.writeText(pushErrorReport(latest,permission,syncError));
+   setCopyMessage('Foutenlog gekopieerd.');
+  }catch{setCopyMessage('Kopiëren lukt hier niet. Je kunt de tekst hieronder selecteren.')}
  }
 
  function confirmSeen(){
@@ -244,6 +267,12 @@ export default function PushTestPage(){
      :<button className="smallbtn" type="button" onClick={confirmSeen}>Ik heb de melding gezien</button>)}
     {trace.status==='queued'&&<button className="smallbtn" disabled={busy||!registered} onClick={()=>void run('cancel')}>Test annuleren</button>}
    </section>
+   <details className="push-test-result push-error-log" onToggle={()=>setErrors(recentErrors())}>
+    <summary>Foutenlog</summary>
+    <button className="smallbtn" type="button" onClick={()=>void copyErrors()}>Kopieer foutenlog</button>
+    <textarea aria-label="Foutenlogtekst" rows={6} readOnly value={pushErrorReport(errors,permission,syncError)}/>
+    {copyMessage&&<p role="status">{copyMessage}</p>}
+   </details>
    <button className="smallbtn" disabled={busy} onClick={()=>void logout()}>Pagina vergrendelen</button>
   </>}
   {message&&<p role="alert">{message}</p>}

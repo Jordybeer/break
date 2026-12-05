@@ -1,5 +1,7 @@
 import {materializePushJobs,pushCandidates,type JobKeys} from './push-schedule';
 import type {State} from './model';
+import {PushApiError,pushApiError,recordPushError} from './push-diagnostics';
+export {PushApiError} from './push-diagnostics';
 
 export const PUSH_DEVICE_KEY='break-push-device-v1';
 export const PUSH_CACHE='break-push-v1';
@@ -35,17 +37,13 @@ type DeviceEnvironment={
  randomId:()=>string;
 };
 
-export class PushApiError extends Error {
- constructor(readonly status:number){super('Web Push-verzoek mislukt.')}
-}
-
 export async function pushRequest(body:Record<string,unknown>,credential?:string){
  const response=await fetch('/api/push',{
   method:'POST',credentials:'same-origin',keepalive:true,signal:AbortSignal.timeout(10_000),
   headers:{'Content-Type':'application/json',...(credential?{Authorization:'Bearer '+credential}:{})},
   body:JSON.stringify(body),
  });
- if(!response.ok)throw new PushApiError(response.status);
+ if(!response.ok)throw await pushApiError(response);
  return await response.json() as Record<string,unknown>;
 }
 
@@ -171,6 +169,7 @@ export class PushDevice {
     this.save({...attempt,sent,failures:undefined,retryAt:undefined,syncError:undefined});
     return 'ready';
    }catch(error){
+    recordPushError(this.env.storage,'sync',error,this.env.now());
     if(error instanceof PushApiError&&error.status===410){
      const removing={...attempt,status:'remove' as const};
      this.save(removing);
@@ -203,11 +202,17 @@ export class PushDevice {
    const id=this.env.randomId();
    const expiresAt=this.env.now()+75_000;
    const permits={...record.permits,[id]:{expiresAt,test:true} as const};
-   await this.env.permit(permits);
-   this.save({...record,permits});
+   try{
+    await this.env.permit(permits);
+    this.save({...record,permits});
+   }catch(error){
+    recordPushError(this.env.storage,'settings_test',new PushApiError(0,'worker_permit'),this.env.now());
+    throw error;
+   }
    try{
     await this.env.request({action:'test',id},record.credential);
    }catch(error){
+    recordPushError(this.env.storage,'settings_test',error,this.env.now());
     if(error instanceof PushApiError&&error.status===410){
      const removing={...record,status:'remove' as const};
      this.save(removing);

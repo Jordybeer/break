@@ -387,3 +387,6 @@ main.today-page{display:flex;flex-direction:column;min-height:100dvh;width:100%}
 .today-recommendation{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.5rem}
 .today-recommendation .hero-hint{margin:0}
 .today-later.smallbtn{min-width:44px;min-height:44px;color:var(--accent-text);font-size:.85rem;padding-inline:.3rem}
+
+.push-error-log summary{display:list-item;align-content:center;min-height:44px;cursor:pointer}
+.push-error-log textarea{display:block;width:100%;margin-top:.45rem;resize:vertical;font:inherit;font-size:.875rem}

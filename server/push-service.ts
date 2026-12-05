@@ -102,7 +102,30 @@ function toQueueMessage(value: unknown): QueueMessage | null {
 
 export class JobNotDue extends Error {}
 
-export function createPushService({ origin, publicKey, testAccessHash, now, store, enqueue, send }: Dependencies) {
+type FailureStep = "registration_read" | "registration_write" | "registration_delete" | "queue_publish";
+
+class PushStepError extends Error {
+  constructor(readonly step: FailureStep) { super(step); }
+}
+
+async function pushStep<T>(step: FailureStep, operation: () => Promise<T>): Promise<T> {
+  try {
+    return await operation();
+  } catch {
+    throw new PushStepError(step);
+  }
+}
+
+function unavailable(cause: unknown) {
+  return error(503, cause instanceof PushStepError ? cause.step : "push_unavailable");
+}
+
+export function createPushService({ origin, publicKey, testAccessHash, now, store: persistence, enqueue, send }: Dependencies) {
+  const store: DeviceStore = {
+    get: (...args) => pushStep("registration_read", () => persistence.get(...args)),
+    set: (...args) => pushStep("registration_write", () => persistence.set(...args)),
+    remove: (...args) => pushStep("registration_delete", () => persistence.remove(...args)),
+  };
   const access = pushTestAccess(testAccessHash, now);
 
   function probeResult(probe?: PushProbe) {
@@ -240,23 +263,22 @@ export function createPushService({ origin, publicKey, testAccessHash, now, stor
 
   async function publish(deviceId: string, jobs: StoredJob[]) {
     const time = now();
-    await Promise.all(jobs.filter((job) => job.expiresAt > time).map((job) =>
+    await pushStep("queue_publish", () => Promise.all(jobs.filter((job) => job.expiresAt > time).map((job) =>
       enqueue({ deviceId, jobId: job.deliveryId }, job.dueAt, job.expiresAt),
-    ));
+    )));
   }
 
   async function deliver(deviceId: string, device: Device, payload: PushPayload) {
     if (payload.expiresAt <= now()) return 408;
     const result = await send(device.subscription, payload);
-    const status = typeof result === "number" ? result : 503;
-    if (status === 404 || status === 410) {
+    if (result === 404 || result === 410) {
       for (let i = 0; i < MAX_ATTEMPTS; i++) {
         const current = await store.get(deviceId);
         if (!current || await store.remove(deviceId, current.version)) return 410;
       }
-      throw new Error("Push cleanup conflict");
+      throw new PushStepError("registration_delete");
     }
-    return status;
+    return result;
   }
 
   async function mutate(request: Request, input: Record<string, unknown>) {
@@ -286,14 +308,17 @@ export function createPushService({ origin, publicKey, testAccessHash, now, stor
       if (action === "test" && typeof testId === "string") {
         if (device.lastTestAt !== null && time - device.lastTestAt < TEST_COOLDOWN_MS) return error(429, "try_later");
         if (!await store.set(deviceId, { ...device, lastTestAt: time }, current.version)) continue;
-        const status = await deliver(deviceId, device, {
+        const result = await deliver(deviceId, device, {
           id: testId,
           title: "Testmelding",
           body: "Meldingen werken op dit toestel.",
           expiresAt: time + TEST_EXPIRY_MS,
         });
-        if (status === 410) return error(410, "unregistered");
-        return status >= 200 && status < 300 ? pushResponse({ ok: true }) : error(503, "push_unavailable");
+        if (typeof result === "object") return error(503, result.error === "timeout" ? "provider_timeout" : "provider_network");
+        if (result === 410) return error(410, "unregistered");
+        return result >= 200 && result < 300
+          ? pushResponse({ ok: true })
+          : pushResponse({ error: "provider_rejected", providerStatus: result }, 503);
       }
       if (jobs && typeof revision === "number") {
         if (revision < device.revision) return pushResponse({ ok: true });
@@ -325,8 +350,8 @@ export function createPushService({ origin, publicKey, testAccessHash, now, stor
     if (url.pathname === "/api/push-test") {
       try {
         return await handleProbe(request);
-      } catch {
-        return error(503, "push_unavailable");
+      } catch (cause) {
+        return unavailable(cause);
       }
     }
     const correctUrl = url.origin === origin;
@@ -344,8 +369,8 @@ export function createPushService({ origin, publicKey, testAccessHash, now, stor
         return await mutate(request, input);
       }
       return error(400, "invalid_action");
-    } catch {
-      return error(503, "push_unavailable");
+    } catch (cause) {
+      return unavailable(cause);
     }
   }
 
