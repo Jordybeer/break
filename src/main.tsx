@@ -399,13 +399,12 @@ const Insights=memo(function Insights({s,now,onEdit}:{s:State;now:number;onEdit:
  const [panel,setPanel]=useState<InsightsPanel|null>(null);
  const [horizon,setHorizon]=useState(4);
  const st=useMemo(()=>budgetSummary(s,month,now),[s,month,now]);
- const remaining=st.future.length,n=Math.max(1,Math.min(horizon,remaining||1)),debt=Math.max(0,-st.balance),project=st.project;
- const dayLimits=new Map([...st.past,...st.future].map(day=>[day,effectiveDayLimit(s,day)]));
- const averageLimit=(days:string[])=>days.length?days.reduce((total,day)=>total+(dayLimits.get(day)??LIMIT),0)/days.length:LIMIT;
- const target=compensate(st.balance,n,averageLimit(st.future.slice(0,n)));
- const showProjection=remaining>0||st.open;
- const difference=Math.floor(Math.abs(st.balance));
- const differenceLabel=fmt(difference)+(difference?(st.balance<0?' boven':' onder'):'');
+ const remaining=st.future.length,debt=Math.max(0,-st.balance);
+ const canAdjust=debt>0&&remaining>0;
+ const n=Math.max(1,Math.min(horizon,remaining));
+ const averageLimit=(days:string[])=>days.length?days.reduce((total,day)=>total+effectiveDayLimit(s,day),0)/days.length:LIMIT;
+ const target=canAdjust&&panel==='more'?compensate(st.balance,n,averageLimit(st.future.slice(0,n))):0;
+ const status=debt>0?adviceDuration(Math.max(1,Math.floor(debt)))+' boven':'Binnen je limiet';
  const getWeek=useCallback((index:number)=>{
   const monday=dateOf(firstWeek);
   monday.setDate(monday.getDate()+7*index);
@@ -434,7 +433,10 @@ const Insights=memo(function Insights({s,now,onEdit}:{s:State;now:number;onEdit:
   if(weekChart.current)weekChart.current.moveWeek(direction);
   else setWeek(current=>current+direction);
  };
- const onMoveMonth=(direction:number)=>setMonth(current=>new Date(current.getFullYear(),current.getMonth()+direction,1));
+ const onMoveMonth=(direction:number)=>{
+  setMonth(current=>new Date(current.getFullYear(),current.getMonth()+direction,1));
+  setPanel(current=>current==='more'?null:current);
+ };
  const onToggle=(next:InsightsPanel)=>setPanel(value=>value===next?null:next);
  return <div className="insights-layout">
   <h1 className="insights-title">Inzichten</h1>
@@ -452,30 +454,26 @@ const Insights=memo(function Insights({s,now,onEdit}:{s:State;now:number;onEdit:
   <section className="insights-month" aria-label="Maandcijfers">
    <InsightsPeriod unit="maand" onMove={onMoveMonth}>{month.toLocaleDateString('nl-BE',{month:'long',year:'numeric'})}</InsightsPeriod>
    <dl className="insights-metrics">
-    <div><dt>Maandgemiddelde</dt><dd className={st.avg>averageLimit(st.past)?'warn':undefined}>{st.past.length?fmt(st.avg):'—'}</dd></div>
-    <div><dt>Verschil met je limiet</dt><dd className={st.balance<0?'warn':undefined}>{st.past.length?differenceLabel:'—'}</dd></div>
+    <div>
+     <dt>Maandgemiddelde</dt>
+     <dd className={st.avg>averageLimit(st.past)?'warn':undefined}>{st.past.length?fmt(st.avg):'—'}
+      {st.past.length>0&&<small>{st.past.length} {st.past.length===1?'werkdag':'werkdagen'}</small>}
+     </dd>
+    </div>
+    <div><dt>Maandstatus</dt><dd className={debt>0?'warn':undefined}>{st.past.length?status:'—'}</dd></div>
    </dl>
    <div className="insights-disclosures">
-    <InsightsDisclosure id="more" title="Meer cijfers" open={panel==='more'} onToggle={()=>onToggle('more')}>
-     {panel==='more'&&<>
-      {st.past.length||remaining?<dl className="insights-facts">
-       <div><dt>Werkdagen</dt><dd>{st.past.length} meegeteld{remaining?' · '+remaining+' over':''}</dd></div>
-       {showProjection&&<div><dt>Verwacht maandgemiddelde</dt><dd>{fmt(project)}</dd></div>}
-      </dl>:<p className="muted">Nog geen cijfers voor deze maand.</p>}
-      {showProjection&&<p className="muted">Dit gemiddelde gaat ervan uit dat je de geplande pauzetijd volledig gebruikt.</p>}
-      {st.open&&<p className="muted">Tijd die je vandaag overhoudt, telt mee na je shift.</p>}
-      {debt>0&&<section className="insights-extra">
-       <h4>Bijsturen</h4>
-       {remaining?<>
-        <label htmlFor="horizon">Over hoeveel werkdagen?</label>
-        <select id="horizon" value={n} onChange={event=>setHorizon(+event.target.value)}>{Array.from({length:remaining},(_,i)=>i+1).map(v=><option key={v} value={v}>{v} {v===1?'werkdag':'werkdagen'}</option>)}</select>
-        <dl className="insights-facts"><div><dt>Gemiddelde pauzetijd per werkdag</dt><dd className={target<0?'warn':undefined}>{target<0?'Niet haalbaar':fmt(target)}</dd></div></dl>
-        <p className="muted">{target<0?'Kies meer werkdagen.':'Gemiddeld '+fmt(debt/n)+' minder per werkdag.'}</p>
-       </>:<p className="muted">Plan eerst je volgende werkdagen in Agenda.</p>}
-       <p className="muted">Hou je aan de pauzeregels, ook als je nog tijd over hebt.</p>
-      </section>}
-     </>}
-    </InsightsDisclosure>
+    {canAdjust&&<InsightsDisclosure id="more" title="Meer cijfers" open={panel==='more'} onToggle={()=>onToggle('more')}>
+     {panel==='more'&&<section className="insights-adjustment">
+      <h4>Bijsturen</h4>
+      <p className="muted">Nog {remaining} {remaining===1?'werkdag':'werkdagen'} gepland.</p>
+      <label htmlFor="horizon">Over hoeveel werkdagen?</label>
+      <select id="horizon" value={n} onChange={event=>setHorizon(+event.target.value)}>{Array.from({length:remaining},(_,i)=>i+1).map(v=><option key={v} value={v}>{v} {v===1?'werkdag':'werkdagen'}</option>)}</select>
+      <dl className="insights-facts"><div><dt>Gemiddelde pauzetijd per werkdag</dt><dd className={target<0?'warn':undefined}>{target<0?'Niet haalbaar':fmt(target)}</dd></div></dl>
+      <p className="muted">{target<0?'Kies meer werkdagen.':'Gemiddeld '+fmt(debt/n)+' minder per werkdag.'}</p>
+      <p className="muted">Hou je aan de pauzeregels, ook als je nog tijd over hebt.</p>
+     </section>}
+    </InsightsDisclosure>}
     <InsightsDisclosure id="history" title="Historiek" open={panel==='history'} onToggle={()=>onToggle('history')}>
      {panel==='history'&&(history.length?history.map(([day,{logs,seconds}])=><div key={day} className="insights-history-day">
       <h4>{dayLabel(day)} <span className="muted">· {fmt(seconds+(s.active?.day===day?elapsed(s,now):0))}</span></h4>

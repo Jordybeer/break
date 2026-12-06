@@ -324,10 +324,12 @@ main.today-page{--today-gap:8px;padding-top:calc(7px + env(safe-area-inset-top))
 .insights-details-body p+p{margin-top:8px}
 .insights-details-body h3,.insights-details-body h4{margin:0;font-size:1rem;line-height:1.35}
 .insights-history-day h4 span{font-size:.875rem;font-weight:400}
-.insights-history-day+.insights-history-day,.insights-extra{border-top:1px solid var(--line);margin-top:8px;padding-top:12px}
+.insights-metrics small{display:block;color:var(--muted);font-size:.8125rem;font-weight:400;margin-top:3px}
+.insights-history-day+.insights-history-day{border-top:1px solid var(--line);margin-top:8px;padding-top:12px}
 .insights-history-day .log{flex-wrap:wrap}
-.insights-extra h3{margin-bottom:4px}
-.insights-extra select{min-height:44px;max-width:100%;font-size:1rem}
+.insights-adjustment{display:grid;gap:6px;min-width:0}
+.insights-adjustment label{margin-top:4px}
+.insights-adjustment select{min-height:44px;max-width:100%;font-size:1rem;justify-self:start}
 .insights-facts{margin:4px 0 8px}
 .insights-facts>div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;padding:4px 0}
 .insights-facts dd{margin:0;font-size:.875rem;font-weight:600;font-variant-numeric:tabular-nums}

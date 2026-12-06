@@ -29,7 +29,7 @@ const viewport = page => page.locator('.pause-chart-viewport');
 const hasWeek = (page, text) => week(page).getByText(text, { exact: true }).waitFor();
 const round = n => Math.round(n * 10) / 10;
 
-async function open(t, { width = 390, theme = 'light', reduced = false, desktop = false } = {}) {
+async function open(t, { width = 390, theme = 'light', reduced = false, desktop = false, state = fixture } = {}) {
   const context = await browser.newContext({
     ...devices[desktop ? 'Desktop Chrome' : 'iPhone 13'],
     viewport: { width: desktop ? 1280 : width, height: desktop ? 800 : width === 320 ? 490 : 664 },
@@ -44,7 +44,7 @@ async function open(t, { width = 390, theme = 'light', reduced = false, desktop 
   t.after(() => assert.deepEqual(errors, []));
   page.setDefaultTimeout(7000);
   await page.clock.setFixedTime(at('2026-12-03','14:00:00'));
-  await page.addInitScript(state => localStorage.setItem('break-local-v1', JSON.stringify(state)), fixture);
+  await page.addInitScript(state => localStorage.setItem('break-local-v1', JSON.stringify(state)), state);
   await page.goto(process.env.APP_URL ?? 'http://127.0.0.1:4173', { waitUntil: 'domcontentloaded' });
   await button(page, 'Inzichten').click();
   await columns(page).first().waitFor();
@@ -177,9 +177,16 @@ test('reduced motion makes a week change instant and keeps cancellation', async 
   assert.ok(Math.abs(await displayOffset(page)) <= 1);
 });
 
-test('month details only render the active section and keep week navigation independent', async t => {
-  const { page } = await open(t, { width: 320, theme: 'dark', reduced: true });
+test('month adjustment appears above history only when there is time to adjust', async t => {
+  const state = {
+    ...fixture,
+    logs: fixture.logs.map(entry => entry.day === '2026-12-01' ? log(entry.day, '10:10:00') : entry),
+    days: { ...fixture.days, '2026-12-04': { s: 1, shift: 'day' } },
+  };
+  const { page } = await open(t, { width: 320, theme: 'dark', reduced: true, state });
   const history = button(page, 'Historiek'), more = button(page, 'Meer cijfers');
+  assert.match(await page.locator('.insights-metrics').innerText(), /10 min 20 sec boven/);
+  assert.deepEqual(await page.locator('.insights-details-toggle').allTextContents(), ['Meer cijfers','Historiek']);
   const log = page.locator('#insights-history .log');
   assert.equal(await log.count(), 0, 'collapsed history is not mounted');
   assert.equal(await page.locator('#insights-more .insights-facts').count(), 0);
@@ -224,7 +231,7 @@ test('chart labels stay in bounds on tap and clear as a swipe starts', async t =
   await finish(client, true);
   await settled(page);
   await hasWeek(page, initialWeek);
-  assert.match(await page.locator('.insights-metrics').innerText(), /Verschil met je limiet\s+29:40 onder/);
-  const names = await page.locator('.insights-details-toggle').allTextContents();
-  assert.deepEqual(names, ['Meer cijfers','Historiek']);
+  assert.match(await page.locator('.insights-metrics').innerText(), /Binnen je limiet/);
+  assert.equal(await button(page, 'Meer cijfers').count(), 0);
+  assert.equal(await button(page, 'Historiek').count(), 1);
 });
