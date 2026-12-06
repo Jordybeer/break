@@ -199,3 +199,32 @@ test('month details only render the active section and keep week navigation inde
   await hasWeek(page, initialWeek);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
 });
+
+test('chart labels stay in bounds on tap and clear as a swipe starts', async t => {
+  const { page, client } = await open(t, { width: 320, theme: 'dark' });
+  const hint = page.locator('.pause-chart-hint');
+  const compareWidth = () => hint.evaluate(node => {
+    const bubble = node.getBoundingClientRect();
+    const plot = node.closest('.pause-chart-columns').getBoundingClientRect();
+    return bubble.left >= plot.left - 1 && bubble.right <= plot.right + 1;
+  });
+  assert.equal(await hint.count(), 0);
+  await columns(page).first().tap();
+  assert.match(await hint.innerText(), /15 min/);
+  assert.equal(await compareWidth(), true);
+  await columns(page).last().tap();
+  assert.match(await hint.innerText(), /0 min/);
+  assert.equal(await compareWidth(), true);
+  await columns(page).nth(2).tap();
+  assert.match(await hint.innerText(), /20 sec/);
+  const origin = await point(page);
+  await begin(client, origin);
+  await move(client, origin, -32, 1);
+  await hint.waitFor({ state: 'detached' });
+  await finish(client, true);
+  await settled(page);
+  await hasWeek(page, initialWeek);
+  assert.match(await page.locator('.insights-metrics').innerText(), /Verschil met je limiet\s+29:40 onder/);
+  const names = await page.locator('.insights-details-toggle').allTextContents();
+  assert.deepEqual(names, ['Meer cijfers','Historiek']);
+});

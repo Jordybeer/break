@@ -8,7 +8,7 @@ import type {PauseChartActions} from './pause-chart';
 import {Drawer} from '@base-ui/react/drawer';
 import NumberFlow from '@number-flow/react';
 import {Toaster,toast} from 'sonner';
-import {pauseTrend,pauseAdvice,nextPause,smartPauseReminder,shortClock,pauseStartWarning,postponePause,pauseTargetAt,adviceDuration,adviceClock} from './pause-advice';
+import {nextPause,smartPauseReminder,shortClock,pauseStartWarning,postponePause,pauseTargetAt,adviceDuration,adviceClock} from './pause-advice';
 import {pauseProposalNotification,pauseTimerNotification} from './notification-copy';
 import './style.css';
 
@@ -403,7 +403,9 @@ const Insights=memo(function Insights({s,now,onEdit}:{s:State;now:number;onEdit:
  const dayLimits=new Map([...st.past,...st.future].map(day=>[day,effectiveDayLimit(s,day)]));
  const averageLimit=(days:string[])=>days.length?days.reduce((total,day)=>total+(dayLimits.get(day)??LIMIT),0)/days.length:LIMIT;
  const target=compensate(st.balance,n,averageLimit(st.future.slice(0,n)));
- const trend=useMemo(()=>pauseTrend(s,today,false),[s,today]);
+ const showProjection=remaining>0||st.open;
+ const difference=Math.floor(Math.abs(st.balance));
+ const differenceLabel=fmt(difference)+(difference?(st.balance<0?' boven':' onder'):'');
  const getWeek=useCallback((index:number)=>{
   const monday=dateOf(firstWeek);
   monday.setDate(monday.getDate()+7*index);
@@ -413,9 +415,7 @@ const Insights=memo(function Insights({s,now,onEdit}:{s:State;now:number;onEdit:
  const {data:chartData,limit:chartLimit}=useMemo(()=>getWeek(week),[getWeek,week]);
  const {day:selectedDay,seconds:selectedSeconds}=chartData[weekday];
  const worked=selectedDay<=today&&(selectedSeconds>0||plannedWorkday(s,selectedDay)||s.active?.day===selectedDay);
- const selectedMinutes=Math.floor(selectedSeconds/60),leftoverSeconds=Math.floor(selectedSeconds%60);
- const selectedDuration=leftoverSeconds?`${selectedMinutes} min ${leftoverSeconds} sec`:`${selectedMinutes} min`;
- const group=(t:number)=>{const ds=st.past.filter(k=>s.days[k]?.s===t);return ds.length?fmt(ds.reduce((a,k)=>a+sum(s,k,now),0)/ds.length):'—'};
+ const selectedDuration=adviceDuration(Math.floor(selectedSeconds))||'0 min';
  const firstDay=st.days[0],lastDay=st.days.at(-1)!;
  const history=useMemo(()=>{
   if(panel!=='history')return [];
@@ -453,45 +453,34 @@ const Insights=memo(function Insights({s,now,onEdit}:{s:State;now:number;onEdit:
    <InsightsPeriod unit="maand" onMove={onMoveMonth}>{month.toLocaleDateString('nl-BE',{month:'long',year:'numeric'})}</InsightsPeriod>
    <dl className="insights-metrics">
     <div><dt>Maandgemiddelde</dt><dd className={st.avg>averageLimit(st.past)?'warn':undefined}>{st.past.length?fmt(st.avg):'—'}</dd></div>
-    <div><dt>{st.balance<0?'Te veel pauze':'Pauzesaldo'}</dt><dd className={st.balance<0?'warn':undefined}>{(st.balance<0?'+':'')+fmt(Math.abs(st.balance))}</dd></div>
+    <div><dt>Verschil met je limiet</dt><dd className={st.balance<0?'warn':undefined}>{st.past.length?differenceLabel:'—'}</dd></div>
    </dl>
    <div className="insights-disclosures">
+    <InsightsDisclosure id="more" title="Meer cijfers" open={panel==='more'} onToggle={()=>onToggle('more')}>
+     {panel==='more'&&<>
+      {st.past.length||remaining?<dl className="insights-facts">
+       <div><dt>Werkdagen</dt><dd>{st.past.length} meegeteld{remaining?' · '+remaining+' over':''}</dd></div>
+       {showProjection&&<div><dt>Verwacht maandgemiddelde</dt><dd>{fmt(project)}</dd></div>}
+      </dl>:<p className="muted">Nog geen cijfers voor deze maand.</p>}
+      {showProjection&&<p className="muted">Dit gemiddelde gaat ervan uit dat je de geplande pauzetijd volledig gebruikt.</p>}
+      {st.open&&<p className="muted">Tijd die je vandaag overhoudt, telt mee na je shift.</p>}
+      {debt>0&&<section className="insights-extra">
+       <h4>Bijsturen</h4>
+       {remaining?<>
+        <label htmlFor="horizon">Over hoeveel werkdagen?</label>
+        <select id="horizon" value={n} onChange={event=>setHorizon(+event.target.value)}>{Array.from({length:remaining},(_,i)=>i+1).map(v=><option key={v} value={v}>{v} {v===1?'werkdag':'werkdagen'}</option>)}</select>
+        <dl className="insights-facts"><div><dt>Gemiddelde pauzetijd per werkdag</dt><dd className={target<0?'warn':undefined}>{target<0?'Niet haalbaar':fmt(target)}</dd></div></dl>
+        <p className="muted">{target<0?'Kies meer werkdagen.':'Gemiddeld '+fmt(debt/n)+' minder per werkdag.'}</p>
+       </>:<p className="muted">Plan eerst je volgende werkdagen in Agenda.</p>}
+       <p className="muted">Hou je aan de pauzeregels, ook als je nog tijd over hebt.</p>
+      </section>}
+     </>}
+    </InsightsDisclosure>
     <InsightsDisclosure id="history" title="Historiek" open={panel==='history'} onToggle={()=>onToggle('history')}>
      {panel==='history'&&(history.length?history.map(([day,{logs,seconds}])=><div key={day} className="insights-history-day">
       <h4>{dayLabel(day)} <span className="muted">· {fmt(seconds+(s.active?.day===day?elapsed(s,now):0))}</span></h4>
       <InsightsHistory logs={logs} onEdit={onEdit}/>
      </div>):<p className="muted">Nog geen pauzes.</p>)}
-    </InsightsDisclosure>
-    <InsightsDisclosure id="more" title="Meer cijfers" open={panel==='more'} onToggle={()=>onToggle('more')}>
-     {panel==='more'&&<>
-     <dl className="insights-facts">
-      <div><dt>Werkdagen meegeteld</dt><dd>{st.past.length}</dd></div>
-      <div><dt>Werkdagen over</dt><dd>{remaining}</dd></div>
-      <div><dt>Verwacht maandgemiddelde</dt><dd>{st.past.length+remaining?fmt(project):'—'}</dd></div>
-     </dl>
-     <p className="muted">Dit gemiddelde telt je geplande pauzetijd op de resterende werkdagen mee.</p>
-     {st.open&&<p className="muted">Pauzetijd die je vandaag overhoudt, telt mee na je shift.</p>}
-     {debt>0&&<section className="insights-extra">
-      <h3>Bijsturen</h3>
-      {remaining?<>
-       <label htmlFor="horizon">Over hoeveel werkdagen?</label>
-       <select id="horizon" value={n} onChange={event=>setHorizon(+event.target.value)}>{Array.from({length:remaining},(_,i)=>i+1).map(v=><option key={v} value={v}>{v} {v===1?'werkdag':'werkdagen'}</option>)}</select>
-       <dl className="insights-facts"><div><dt>Gemiddelde pauzetijd per werkdag</dt><dd className={target<0?'warn':undefined}>{target<0?'Niet haalbaar':fmt(target)}</dd></div></dl>
-       <p className="muted">{target<0?'Kies meer werkdagen.':'Gemiddeld '+fmt(debt/n)+' minder per werkdag.'}</p>
-      </>:<p className="muted">Plan eerst je volgende werkdagen in Agenda.</p>}
-      <p className="muted">Hou je aan de pauzeregels, ook als je nog tijd over hebt.</p>
-     </section>}
-     <section className="insights-extra">
-      <h3>Pauzeritme</h3>
-      <p className="muted">{trend.days} {trend.days===1?'dag':'dagen'} met pauzes. {trend.learned?'Je voorstellen houden rekening met je pauzes en lunch.':'Met meer pauzes krijg je voorstellen die beter bij je passen.'}</p>
-      <dl className="insights-facts">
-       <div><dt>Gem. per pauze · laatste 5 dagen</dt><dd>{trend.recentMean===null?'—':fmt(trend.recentMean)}</dd></div>
-       <div><dt>Gem. per pauze · 15 dagen daarvoor</dt><dd>{trend.olderMean===null?'—':fmt(trend.olderMean)}</dd></div>
-       <div><dt>Thuis gemiddeld</dt><dd>{group(1)}</dd></div>
-       <div><dt>Kantoor gemiddeld</dt><dd>{group(2)}</dd></div>
-      </dl>
-     </section>
-     </>}
     </InsightsDisclosure>
    </div>
   </section>

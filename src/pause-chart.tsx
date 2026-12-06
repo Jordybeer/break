@@ -22,10 +22,12 @@ import {memo,useEffect,useImperativeHandle,useMemo,useRef,useState,type CSSPrope
 import {animate,motion,useMotionValue,useMotionValueEvent,useReducedMotion,useTransform} from 'motion/react';
 import {Bar,BarChart,CartesianGrid,Rectangle,ReferenceDot,ReferenceLine,ResponsiveContainer,XAxis,YAxis} from 'recharts';
 import {dateOf} from './model';
+import {adviceDuration} from './pause-advice';
 
 type ChartDay={day:string;seconds:number};
 type WeekData={data:ChartDay[];limit:number};
 type Direction=-1|1;
+type ChartHint={weekday:number;source:'mouse'|'focus'|'touch'};
 type Gesture={id:number;x:number;y:number;width:number;origin:number;axis?:'horizontal'|'vertical'};
 export type PauseChartActions={moveWeek:(direction:Direction)=>void};
 
@@ -34,6 +36,8 @@ const rightMargin=4;
 const tapTolerance=8;
 const swipeDistance=44;
 const fullDate=new Intl.DateTimeFormat('nl-BE',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+const shortDate=new Intl.DateTimeFormat('nl-BE',{weekday:'short',day:'numeric',month:'short'});
+const durationLabel=(seconds:number)=>adviceDuration(Math.floor(seconds))||'0 min';
 const chartStyle={
  '--chart-axis-width':yAxisWidth+'px',
  '--chart-right-margin':rightMargin+'px',
@@ -41,13 +45,15 @@ const chartStyle={
 
 const axisMax=(data:ChartDay[])=>Math.ceil(Math.max(40*60,...data.map(({seconds})=>seconds))/600)*600;
 
-function WeekSlide({week,getWeek,selected,active,onSelect,onTap}:{
- week:number;getWeek:(week:number)=>WeekData;selected:number;active:boolean;onSelect:(weekday:number)=>void;
+function WeekSlide({week,getWeek,selected,active,hint,onSelect,onTap,onHint,onHideHint}:{
+ week:number;getWeek:(week:number)=>WeekData;selected:number;active:boolean;hint:ChartHint|null;onSelect:(weekday:number)=>void;
  onTap:(weekday:number,event:PointerEvent<HTMLButtonElement>)=>void;
+ onHint:(hint:ChartHint)=>void;onHideHint:(hint:ChartHint)=>void;
 }){
  const {data,limit}=useMemo(()=>getWeek(week),[getWeek,week]);
  const chartMax=axisMax(data);
  const selectedEntry=data[selected];
+ const hintEntry=hint&&data[hint.weekday];
 
  return <div className="pause-chart" data-slot="chart" style={{left:week*100+'%'}} inert={!active} aria-hidden={!active}>
    <div className="pause-chart-drawing" aria-hidden="true">
@@ -74,8 +80,20 @@ function WeekSlide({week,getWeek,selected,active,onSelect,onTap}:{
    </div>
    <div className="pause-chart-columns" role="group" aria-label="Kies een dag">
     <div className="pause-chart-selection" aria-hidden="true" style={{transform:'translateX('+selected*100+'%)'}}/>
-    {data.map(({day},weekday)=><button key={day} type="button" aria-pressed={weekday===selected}
-     aria-label={fullDate.format(dateOf(day))} onPointerUp={event=>onTap(weekday,event)} onClick={()=>onSelect(weekday)}/>)}
+    {data.map(({day,seconds},weekday)=><button key={day} type="button" aria-pressed={weekday===selected}
+     aria-label={fullDate.format(dateOf(day))+', '+durationLabel(seconds)}
+     onPointerEnter={event=>{if(event.pointerType==='mouse'&&!event.buttons)onHint({weekday,source:'mouse'})}}
+     onPointerLeave={event=>{if(event.pointerType==='mouse')onHideHint({weekday,source:'mouse'})}}
+     onFocus={event=>{if(event.currentTarget.matches(':focus-visible'))onHint({weekday,source:'focus'})}}
+     onBlur={()=>onHideHint({weekday,source:'focus'})}
+     onPointerUp={event=>onTap(weekday,event)} onClick={()=>onSelect(weekday)}/>)}
+    {hint&&hintEntry&&<div className="pause-chart-hint" aria-hidden="true" style={{
+     '--hint-x':(hint.weekday+.5)/7*100+'%',
+     '--hint-height':Math.min(1,hintEntry.seconds/chartMax),
+    } as CSSProperties}>
+     <span>{shortDate.format(dateOf(hintEntry.day))}</span>
+     <strong>{durationLabel(hintEntry.seconds)}</strong>
+    </div>}
    </div>
  </div>;
 }
@@ -92,6 +110,7 @@ const PauseChart=memo(function PauseChart({ref,week,getWeek,selected,onSelect,on
  const suppressTap=useRef(false);
  const centre=useRef(week);
  const [visibleWeek,setVisibleWeek]=useState(week);
+ const [hint,setHint]=useState<ChartHint|null>(null);
 
  // Keep the weeks next to the physical position mounted, even when rapid controls
  // have already requested a destination further away.
@@ -113,6 +132,7 @@ const PauseChart=memo(function PauseChart({ref,week,getWeek,selected,onSelect,on
   else animate(position,target,{duration:.14+.08*Math.min(distance,1.5),ease:[.2,.7,.25,1]});
  }
  function moveWeek(direction:Direction){
+  setHint(null);
   const next=destination.current+direction;
   destination.current=next;
   onMoveWeek(next);
@@ -131,7 +151,10 @@ const PauseChart=memo(function PauseChart({ref,week,getWeek,selected,onSelect,on
   const start=gesture.current;
   if(start?.id!==event.pointerId)return;
   const horizontal=event.clientX-start.x,vertical=event.clientY-start.y;
-  if(Math.hypot(horizontal,vertical)>tapTolerance)suppressTap.current=true;
+  if(Math.hypot(horizontal,vertical)>tapTolerance&&!suppressTap.current){
+   suppressTap.current=true;
+   setHint(null);
+  }
   if(!start.axis&&suppressTap.current){
    if(Math.abs(horizontal)>Math.abs(vertical)*1.4){
     start.axis='horizontal';
@@ -151,12 +174,14 @@ const PauseChart=memo(function PauseChart({ref,week,getWeek,selected,onSelect,on
   if(Math.hypot(event.clientX-start.x,event.clientY-start.y)>tapTolerance)return;
   // A tap just after a swipe can arrive without a native click.
   suppressTap.current=true;
+  setHint({weekday,source:'touch'});
   onSelect(weekday);
  }
  function endGesture(event:PointerEvent<HTMLDivElement>,cancelled=false){
   const start=gesture.current;
   if(start?.id!==event.pointerId)return;
   gesture.current=null;
+  if(cancelled)setHint(null);
   const horizontal=event.clientX-start.x,vertical=event.clientY-start.y;
   if(cancelled||Math.hypot(horizontal,vertical)>tapTolerance)suppressTap.current=true;
   if(start.axis!=='vertical'&&!cancelled&&Math.abs(horizontal)>=swipeDistance&&Math.abs(horizontal)>Math.abs(vertical)*1.4){
@@ -182,7 +207,8 @@ const PauseChart=memo(function PauseChart({ref,week,getWeek,selected,onSelect,on
   <div className="pause-chart-plot">
    <motion.div className="pause-chart-track" style={{x}}>
     {slides.map(index=><WeekSlide key={index} week={index} getWeek={getWeek} selected={selected}
-     onSelect={onSelect} onTap={tapDay} active={week===index}/>)}
+     onSelect={onSelect} onTap={tapDay} active={week===index} hint={week===index?hint:null}
+     onHint={setHint} onHideHint={previous=>setHint(current=>current?.weekday===previous.weekday&&current.source===previous.source?null:current)}/>)}
    </motion.div>
   </div>
  </div>;

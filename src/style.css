@@ -303,6 +303,9 @@ main.today-page{--today-gap:8px;padding-top:calc(7px + env(safe-area-inset-top))
 .pause-chart-drawing [data-day]{transition:fill .15s ease-out}
 @media(prefers-reduced-motion:reduce){.pause-chart-selection,.pause-chart-drawing [data-day]{transition:none}}
 .pause-chart-columns button:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.pause-chart-hint{position:absolute;z-index:1;pointer-events:none;--hint-inset:min(5rem,50%);left:clamp(var(--hint-inset),var(--hint-x),calc(100% - var(--hint-inset)));bottom:clamp(30px,calc(31px + (100% - 48px) * var(--hint-height)),max(30px,calc(100% - 3.75rem)));transform:translateX(-50%);display:grid;max-inline-size:min(10rem,100%);width:max-content;padding:4px 8px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);font-size:.75rem;line-height:1.25;text-align:center;overflow-wrap:anywhere}
+.pause-chart-hint span{color:var(--muted)}
+.pause-chart-hint strong{font-weight:650;font-variant-numeric:tabular-nums}
 .insights-day{display:flex;align-items:end;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;margin-top:8px;padding-top:8px;border-top:1px solid var(--line);font-size:.875rem;color:var(--muted);line-height:1.3;overflow-wrap:anywhere}
 .insights-day strong{display:block;color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
 .insights-day-limit::before{content:"";display:inline-block;width:.875em;border-top:1px dashed var(--control-border);margin-inline-end:5px;vertical-align:.24em}
