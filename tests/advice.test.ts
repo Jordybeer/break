@@ -1,7 +1,7 @@
 import {materializePushJobs,pushCandidates} from '../src/push-schedule';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {initial,type State,setAbsence,setLunch,setShiftEnd,effectiveDayLimit,LIMIT,parseState,toggle} from '../src/model';
+import {initial,type State,setAbsence,setLunch,setShiftEnd,setShiftHours,timerStatus,effectiveDayLimit,LIMIT,parseState,toggle} from '../src/model';
 import {gapPreference,legalPauseWindows,nextPause,pauseAdvice,pauseTargetAt,pauseTrend,postponePause,smartPauseReminder} from '../src/pause-advice';
 const day='2026-12-01', at=(clock:string)=>new Date(day+'T'+clock+':00').getTime();
 const base:State={...initial(),days:{[day]:{s:1,shift:'day'}}};
@@ -244,4 +244,26 @@ test('actual finish and a lunch edit invalidate the deferred recommendation and 
  assert.equal(nextPause(adjusted,at('13:05'))?.start,at('13:25'));
  assert.ok((nextPause(adjusted,at('10:46'))?.start??Infinity)>=at('11:30')+17000);
  assert.notEqual(recalculated.context,old.context);
+});
+
+test('spread a scarce balance over two usable breaks when the shift still runs until 19:00',()=>{
+ const now=at('12:10'),last=now-85*60_000-1000;
+ const planned=setLunch(setShiftHours({...base,notificationPrefs:{leads:[30],session:true,budget:true,shiftLead:0}},day,'09:00','19:00'),day,'14:45');
+ const state={...planned,logs:[
+  {id:'first',day,start:at('09:37'),end:at('09:46')},
+  {id:'last',day,start:last-574_500,end:last},
+ ]};
+ const balance=Math.floor(timerStatus(state,now).remaining);
+ assert.equal(balance,685);
+ const advice=nextPause(state,now)!;
+ assert.ok(advice.start<=now&&advice.end>=now);
+ assert.ok(advice.durationSeconds>=300&&advice.durationSeconds<=360,
+  'first break should be roughly half the small balance, got '+advice.durationSeconds+' seconds');
+ const started=toggle(state,now,pauseTargetAt(advice,now));
+ assert.equal(started.active?.targetSeconds,advice.durationSeconds);
+ assert.ok(pushCandidates(started,now).some(job=>job.kind==='timer'&&job.dueAt===now+(advice.durationSeconds-30)*1000));
+ const finished=toggle(started,now+advice.durationSeconds*1000);
+ const next=nextPause(finished,at('15:55'))!;
+ assert.equal(next.durationSeconds,balance-advice.durationSeconds);
+ assert.ok(next.start>=at('15:45')&&next.end+next.durationSeconds*1000<=at('18:30'));
 });

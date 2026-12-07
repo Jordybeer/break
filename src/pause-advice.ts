@@ -97,7 +97,7 @@ export function gapPreference(s:State,day:string){
 }
 
 const MIN_BREAK=120, USEFUL_BREAK=240, MAX_SEGMENTS=3;
-const EXTRA_PAUSE_COST=15, DURATION_COST=2, LUNCH_MARGIN_COST=5;
+const EXTRA_PAUSE_COST=15, DURATION_COST=2, UNEVEN_SPLIT_COST=.5, LUNCH_MARGIN_COST=5;
 type WorkWindow={opens:number;closes:number;anchor:number;workEnd:number;morning:boolean};
 type Slot={window:WorkWindow;start:number;at:number;seconds:number;ideal:number};
 type Plan={slots:Slot[];cost:number;longestWork:number;rhythmDistance:number;beforeLunchMargin:boolean};
@@ -139,8 +139,9 @@ function hasSecondSlot(windows:WorkWindow[],from:number,budget:number){
  return windows.some(window=>fits(window,Math.max(window.opens,after),MIN_BREAK));
 }
 
-function scorePlan(windows:WorkWindow[],slots:Slot[],gap:number,usual:number):Plan{
+function scorePlan(windows:WorkWindow[],slots:Slot[],gap:number,usual:number,balancePair:boolean):Plan{
  let cost=(slots.length-1)*EXTRA_PAUSE_COST,longestWork=0,rhythmDistance=0,beforeLunchMargin=true;
+ if(balancePair)cost+=Math.abs(slots[0].seconds-slots[1].seconds)/60*UNEVEN_SPLIT_COST;
  for(const window of windows){
   let anchor=window.anchor;
   for(const slot of slots){
@@ -178,8 +179,10 @@ function rankPlans(windows:WorkWindow[],now:number,earliest:number,budget:number
 
  function visit(sequence:WorkWindow[],slots:Slot[],left:number){
   const index=slots.length;
+  // When two usual breaks no longer fit the balance, compare a fair share to the longer options.
+  const balancePair=sequence.length===2&&budget<2*usual;
   if(index===sequence.length){
-   const plan=scorePlan(windows,slots,gap,usual);
+   const plan=scorePlan(windows,slots,gap,usual,balancePair);
    if(isBetterPlan(plan,best.any))best.any=plan;
    if(plan.beforeLunchMargin&&isBetterPlan(plan,best.lunch))best.lunch=plan;
    return;
@@ -191,7 +194,8 @@ function rankPlans(windows:WorkWindow[],now:number,earliest:number,budget:number
   const remaining=sequence.length-index-1;
   const max=slotSeconds(window,first,left-remaining*minLength);
   if(max<minLength)return;
-  const equalShare=Math.floor(left/(remaining+1)/60)*60;
+  const share=left/(remaining+1);
+  const equalShare=balancePair?Math.ceil(share):Math.floor(share/60)*60;
   const lengths=oneOnly||!normal?[max]:[
    Math.min(max,usual),Math.min(max,Math.max(minLength,equalShare)),max,minLength,
   ];
