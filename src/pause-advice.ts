@@ -277,8 +277,9 @@ export function nextPause(s:State,now:number,trend?:PauseTrend){
  const reminderStart=Math.max(start,Math.min(preferredStart,ideal-REMINDER_LEAD,end-REMINDER_LEAD));
  const openNow=currentWindows.find(w=>now>=Math.max(w.opens,earliest));
  const availableNow=openNow?slotSeconds(openNow,now,budget):0;
- const shortNowSeconds=start>now&&openNow&&openNow.opens!==window.opens&&availableNow>=MIN_BREAK&&availableNow<USEFUL_BREAK&&
-  openNow.closes-now<USEFUL_BREAK*1000?availableNow:null;
+ // Keep a last chance in the earlier window if there is no longer room for the main duration.
+ const shortNowSeconds=start>now&&openNow&&openNow.opens!==window.opens&&availableNow>=MIN_BREAK&&
+  openNow.closes-now<Math.max(USEFUL_BREAK,seconds)*1000?availableNow:null;
  const lastWindow=window.closes===currentWindows.at(-1)?.closes;
  return {day,anchor:window.anchor,context,start,end,closes:window.closes,duration:seconds/60,durationSeconds:seconds,
   preferredStart,reminderStart,lastWindow,maxNowSeconds:start<=now?availableNow:null,shortNowSeconds};

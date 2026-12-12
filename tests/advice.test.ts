@@ -267,3 +267,37 @@ test('spread a scarce balance over two usable breaks when the shift still runs u
  assert.equal(next.durationSeconds,balance-advice.durationSeconds);
  assert.ok(next.start>=at('15:45')&&next.end+next.durationSeconds*1000<=at('18:30'));
 });
+
+test('show the remaining pre-lunch break when the main recommendation starts in the afternoon',()=>{
+ const today='2026-12-12',onDay=(day:string,time:string)=>new Date(day+'T'+time).getTime();
+ const at=(time:string)=>onDay(today,time);
+ const now=at('11:24:00'),last=now-65*60_000-37_000;
+ const s=setLunch(setShiftHours({...initial(),days:{[today]:{s:1,shift:'day'}},
+  notificationPrefs:{leads:[30],session:true,budget:true,shiftLead:0}},today,'09:00','17:00'),today,'12:00');
+ s.logs.push({id:'first',day:today,start:last-395_000,end:last});
+ for(const day of ['2026-12-07','2026-12-08','2026-12-09','2026-12-10','2026-12-11']){
+  s.days[day]={s:1,shift:'day'};
+  s.lunches![day]='12:30';
+  for(const start of [onDay(day,'09:30:00'),onDay(day,'10:37:00')]){
+   s.logs.push({id:String(start),day,start,end:start+7*60_000});
+  }
+ }
+
+ assert.equal(timerStatus(s,now).remaining,1405);
+ const advice=nextPause(s,now)!;
+ assert.equal(advice.start,at('13:00:00'));
+ assert.equal(advice.preferredStart,at('13:30:00'));
+ assert.equal(advice.durationSeconds,420);
+ assert.equal(advice.shortNowSeconds,360);
+ assert.equal(nextPause(s,now+30_000)?.shortNowSeconds,330);
+ assert.equal(nextPause(s,at('11:28:00'))?.shortNowSeconds,120);
+ assert.equal(nextPause(s,at('11:28:00')+1)?.shortNowSeconds,null);
+ assert.equal(nextPause(postponePause(s,now),now)?.shortNowSeconds??null,null);
+
+ const suggestions=pushCandidates(s,now).filter(job=>job.kind==='pause');
+ assert.equal(suggestions.length,1);
+ assert.ok(suggestions[0].dueAt>=at('13:00:00'));
+ const active=toggle(s,now,pauseTargetAt(advice,now));
+ assert.equal(active.active?.targetSeconds,360);
+ assert.ok(pushCandidates(active,now).some(job=>job.kind==='timer'&&job.dueAt===now+330_000));
+});
