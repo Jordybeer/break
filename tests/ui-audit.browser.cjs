@@ -274,3 +274,25 @@ test('Vandaag shows the last full opportunity and Later recalculates the late bu
  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('break-local-v1')).active.targetSeconds),292);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
 });
+
+test('Agenda highlights the current week and edits hours without cycling a workday', async t => {
+  const page = await open(t, { width: 320, theme: 'dark' });
+  await button(page, 'Agenda').click();
+  const current = page.locator('.calendar-panel .current-week');
+  await current.waitFor();
+  assert.equal(await current.count(), 1);
+  const header = current.getByRole('button', { name: /Week 50.*huidige week.*bewerken/i });
+  await header.click();
+  const sheet = page.getByRole('dialog', { name: /Week 50/ });
+  await sheet.waitFor();
+  await sheet.getByRole('button', { name: 'Shifturen aanpassen voor donderdag' }).click();
+  const editor = page.getByRole('dialog', { name: 'Werkdag aanpassen' });
+  await editor.waitFor();
+  await editor.getByLabel('Klaar om').fill('15:50');
+  await editor.getByRole('button', { name: 'Opslaan', exact: true }).click();
+  const tile = current.getByRole('button', { name: /2026-12-10, thuis, shift 08:30–15:50/ });
+  await tile.waitFor();
+  assert.equal(await tile.getByText('15:50', { exact: true }).count(), 1);
+  assert.equal(await tile.getAttribute('data-s'), '1');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
+});
