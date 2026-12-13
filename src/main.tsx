@@ -1,7 +1,7 @@
 import {useState,useEffect,useRef,useCallback,useMemo,memo,lazy,Suspense, type FormEvent, type ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
 import {motion,AnimatePresence,MotionConfig,useReducedMotion} from 'motion/react';
-import {KEY,LIMIT,SESSION,initial,parseState,fmt,signed,datekey,dateOf,clock,localTime,pauseEntryTimes,presets,sum,elapsed,monthDays,weeksFor,stats,toggle,cycle,bulk,shiftWeek,compensate,dueAlerts,validLog,budgetSummary,timerStatus,workdayStatus,workMinutes,plannedWorkday,absenceLabel,setAbsence,leavePeriodDays,weekPreset,shiftTimes,isPaidFree,isZotteSunday,weekWorkKeys,effectiveAbsence,isDormantSaturday,effectiveShiftTimes,effectiveDayLimit,timeAt,hasStartOverride,hasEndOverride,setShiftHours,notificationPrefs,pauseAlertTiming,ALERT_LEADS,SHIFT_LEADS,dueShiftReminder,currentPauseAlert,lunchTimes,setLunch,zotteFreeDay,setZotteFreeDay,setOfficeDays,freeDayChangeDate,wholeWeek,weekAction,applyWeekAction,restoreClearedDays,type ClearedDays,type NotificationPrefs,type Absence,type State,type Log,type Shift} from './model';
+import {KEY,LIMIT,SESSION,initial,parseState,fmt,signed,datekey,dateOf,clock,localTime,pauseEntryTimes,presets,sum,elapsed,monthDays,weeksFor,stats,toggle,cycle,bulk,shiftWeek,compensate,dueAlerts,validLog,budgetSummary,timerStatus,workdayStatus,workMinutes,plannedWorkday,absenceLabel,setAbsence,leavePeriodDays,weekPreset,shiftTimes,isPaidFree,isZotteSunday,weekWorkKeys,effectiveAbsence,isDormantSaturday,effectiveShiftTimes,effectiveDayLimit,timeAt,hasStartOverride,hasEndOverride,setShiftHours,notificationPrefs,pauseAlertTiming,ALERT_LEADS,SHIFT_LEADS,dueShiftReminder,currentPauseAlert,lunchTimes,setLunch,zotteFreeDay,setZotteFreeDay,setOfficeDays,freeDayChangeDate,wholeWeek,isoWeekNumber,weekAction,applyWeekAction,restoreClearedDays,type ClearedDays,type NotificationPrefs,type Absence,type State,type Log,type Shift} from './model';
 import {BACKUP_KEY,persistChange,showAlert,prepareOffline,mergeBackup} from './reliability';
 import {useWebPush,WebPushSettings} from './web-push';
 import type {PauseChartActions} from './pause-chart';
@@ -173,39 +173,31 @@ function weekRange(first:string,last:string){
  const format=(day:string)=>dateOf(day).toLocaleDateString('nl-BE',{day:'numeric',month:'short'});
  return format(first)+' – '+format(last);
 }
-function WeekOptions({first,s,onClose,onClear,onEditDay}:{first:string;s:State;onClose:()=>void;onClear:()=>void;onEditDay:(day:string)=>void}){
+const shiftNames:Record<Shift,string>={day:'Normale',early:'Vroege',late:'Late',zotte:'Zotte'};
+function WeekOptions({first,s,onClose,onShift,onAction,onEditDay}:{first:string;s:State;onClose:()=>void;onShift:(shift:Shift)=>void;onAction:(clear:boolean)=>void;onEditDay:(day:string)=>void}){
  const action=weekAction(s,first);
- const [showEditDays,setShowEditDays]=useState(false);
- const groups=new Map<string,number[]>(),editableDays:string[]=[];
- action.all.forEach((day,index)=>{
-  if(index===6&&!s.days[day]&&!s.absences?.[day])return;
-  const planned=effectiveShiftTimes(s,day);
-  if(planned)editableDays.push(day);
-  const times=planned??(action.keys.includes(day)?shiftTimes(action.preset,day,zotteFreeDay(s,day)):null);
-  const hours=absenceLabel(effectiveAbsence(s,day))??(isPaidFree(s,day)?'Betaald vrij':times?.join('–')??'Vrij');
-  const existing=groups.get(hours);
-  if(existing)existing.push(index);else groups.set(hours,[index]);
- });
  const names=[...calendarWeekdays,'Zo'];
- return <Sheet title={'Uren · '+weekRange(action.all[0],action.all[5])} onClose={onClose} popupClassName="week-sheet">
-  {action.conflict?<p className="muted">Kies eerst één shift voor de hele week.</p>:<>
-   <dl className="week-hours" aria-label="Shifturen">
-    {[...groups].map(([hours,days])=>{
-     const contiguous=days.length>2&&days.at(-1)!-days[0]===days.length-1;
-     const label=contiguous?names[days[0]]+'–'+names[days.at(-1)!].toLowerCase():days.map((day,index)=>index?names[day].toLowerCase():names[day]).join(', ');
-     return <div key={hours}><dt>{label}</dt><dd>{hours}</dd></div>;
+ return <Sheet title={'Week '+isoWeekNumber(first)+' · '+weekRange(action.all[0],action.all[5])} onClose={onClose} popupClassName="week-sheet">
+  <label htmlFor="week-shift">Shift</label>
+  <select id="week-shift" className="week-shift-select" value={action.preset} onChange={event=>onShift(event.target.value as Shift)}>
+   {Object.entries(presets).map(([value,label])=><option key={value} value={value}>{value==='zotte'?'Zotte · '+calendarWeekdays[zotteFreeDay(s,first)-1].toLowerCase()+' vrij, za werk':label}</option>)}
+  </select>
+  {action.conflict?<><p className="muted split-week-hint">Kies of bevestig één shift voor de hele week.</p><button type="button" className="secondary week-sheet-fill" onClick={()=>onShift(action.preset)}>Bevestig shift</button></>:<>
+   <h3 className="week-hours-heading">Werkuren per dag</h3>
+   <div className="week-day-options" role="group" aria-label="Shifturen per dag">
+    {action.all.map((day,index)=>{
+     if(index===6&&!s.days[day]&&!s.absences?.[day])return null;
+     const planned=effectiveShiftTimes(s,day);
+     const times=planned??(action.keys.includes(day)?shiftTimes(action.preset,day,zotteFreeDay(s,day)):null);
+     const hours=absenceLabel(effectiveAbsence(s,day))??(isPaidFree(s,day)?'Betaald vrij':times?.join('–')??'Vrij');
+     const label=names[index]+' '+dateOf(day).getDate();
+     return planned?<button key={day} type="button" className="week-day-option" aria-label={'Shifturen aanpassen voor '+dateOf(day).toLocaleDateString('nl-BE',{weekday:'long'})} onClick={()=>onEditDay(day)}><span>{label}</span><span className="week-day-option-hours">{hours}<Icon name="right"/></span></button>:<div key={day} className="week-day-option week-day-inactive"><span>{label}</span><span>{hours}</span></div>;
     })}
-   </dl>
-   <div className="week-menu-actions">
-    {!!editableDays.length&&<button type="button" className="smallbtn week-edit-toggle" aria-expanded={showEditDays} onClick={()=>setShowEditDays(!showEditDays)}>Shifturen aanpassen</button>}
-    {!action.clear&&!!action.scheduled.length&&<button type="button" className="smallbtn week-delete" onClick={onClear}>Week leegmaken</button>}
    </div>
-   {showEditDays&&!!editableDays.length&&<div className="week-edit-days" role="group" aria-label="Kies een werkdag">
-    {editableDays.map(day=>{
-     const date=dateOf(day);
-     return <button key={day} type="button" className="smallbtn" aria-label={'Shifturen aanpassen voor '+date.toLocaleDateString('nl-BE',{weekday:'long'})} onClick={()=>onEditDay(day)}>{date.toLocaleDateString('nl-BE',{weekday:'short'})}</button>;
-    })}
-   </div>}
+   <div className="week-menu-actions">
+    {!!action.keys.length&&!action.clear&&<button type="button" className="smallbtn week-edit-toggle" onClick={()=>onAction(false)}>Week invullen</button>}
+    {!!action.scheduled.length&&<button type="button" className="smallbtn week-delete" onClick={()=>onAction(true)}>Week leegmaken</button>}
+   </div>
   </>}
  </Sheet>;
 }
@@ -274,10 +266,11 @@ function Shifts({s,now,month,onMove,mutate,onDayEdit}:{s:State;now:number;month:
    aria-current={key===today?'date':undefined} aria-pressed={mode?picked:undefined}
    aria-label={key+', '+label+(times?', shift '+times.join('–'):'')+(mode?', '+(picked?'geselecteerd':'niet geselecteerd'):'')}
    whileTap={{scale:.94}} onClick={()=>pick(key,first)}>
-   {outside?<span className="adjacent-date">{date.getDate()} <small>{date.toLocaleDateString('nl-BE',{month:'short'}).replace('.','')}</small></span>:date.getDate()}
+   <span className={outside?'adjacent-date':'calendar-date'}>{date.getDate()}{outside&&<> <small>{date.toLocaleDateString('nl-BE',{month:'short'}).replace('.','')}</small></>}</span>
    {preview?<Icon name={preview}/>:paidFree?<span className="paid-free-mark" aria-hidden="true">V</span>:dormant?<Icon name="restore"/>:<DayIcon s={dayType}/>}
+   {(startAdjusted||endAdjusted)&&times&&<span className="day-hours-inline" aria-hidden="true">{startAdjusted&&<span>{times[0]}</span>}{endAdjusted&&<span>{times[1]}</span>}</span>}
   </motion.button>;
-  return startAdjusted||endAdjusted?<div className="calendar-day-cell" key={key}>{tile}<span className="day-hours short-hours adjusted-hours" aria-hidden="true"><span>{times?.[endAdjusted?1:0]}</span></span></div>:tile;
+  return tile;
  };
  return <section className="calendar-panel" aria-label="Shiftkalender">
  <MonthBar month={month} onMove={onMove}/>
@@ -301,29 +294,26 @@ function Shifts({s,now,month,onMove,mutate,onDayEdit}:{s:State;now:number;month:
   </div>
  </div>}
  <div className="legend calendar-legend"><span><i className="dot" style={{background:'var(--calendar-home)'}}/>Thuis</span><span><i className="dot" style={{background:'var(--calendar-office)'}}/>Kantoor</span><span><i className="dot leave-dot"/>Verlof</span><span><i className="dot holiday-dot"/>Feestdag</span></div>
- {!mode&&<p className="muted calendar-tap-hint">Tik op een dag om te wisselen tussen thuis, kantoor en vrij.</p>}
  <div className="days">
   {calendarWeekdays.map(day=><div className="weekday" key={day}>{day}</div>)}
  </div>
  {weeks.map(({first,dates,hasSunday,action})=>{
   const range=weekRange(dates[0],dates[5]);
-  const setShift=(shift:Shift)=>mutate(state=>shiftWeek(state,first,dates,shift));
-  return <div className="week" key={first}>
+  const currentWeek=dates.includes(today),number=isoWeekNumber(dates[0]);
+  const shiftHours=action.preset==='zotte'?'Variabel':shiftTimes(action.preset,dates[0])?.join('–')??'';
+  return <div className={'week'+(currentWeek?' current-week':'')} key={first}>
    {!mode&&<div className="weekhead">
-    <select aria-label={'Shift '+range} value={action.preset} onChange={event=>setShift(event.target.value as Shift)}>
-     {Object.entries(presets).map(([value,label])=><option key={value} value={value}>{value==='zotte'?'Zotte · '+calendarWeekdays[zotteFreeDay(s,first)-1].toLowerCase()+' vrij, za werk':label}</option>)}
-    </select>
-    {!action.conflict&&<button type="button" className="smallbtn week-hours-toggle" aria-label={'Shifturen '+range} aria-haspopup="dialog" onClick={()=>setWeekMenu(first)}>Uren</button>}
-    {action.conflict?<button type="button" className="smallbtn week-action week-confirm" onClick={()=>setShift(action.preset)}>Bevestig shift</button>:
-     !!action.keys.length&&<button type="button" className={'smallbtn week-action'+(action.clear?' week-clear':'')}
-      aria-label={(action.clear?'Week leegmaken':'Week invullen')+', '+range} onClick={()=>runWeek(first,action.clear)}>{action.clear?'Week leegmaken':'Week invullen'}</button>}
+    <button type="button" className="week-header-button" aria-label={'Week '+number+', '+shiftNames[action.preset]+', '+shiftHours+(currentWeek?', huidige week':'')+', '+range+', bewerken'} aria-haspopup="dialog" onClick={()=>setWeekMenu(first)}>
+     <span className="week-header-label"><span className="week-number">W{number}</span><span className="week-shift-name">{shiftNames[action.preset]}</span></span>
+     <span className="week-header-hours">{action.conflict?'Shift kiezen':shiftHours}<Icon name="right"/></span>
+    </button>
    </div>}
    {action.conflict&&!mode&&<p className="muted split-week-hint">Kies of bevestig één shift voor de hele week.</p>}
    <div className="days">{dates.slice(0,6).map(key=>renderDay(key,first))}</div>
    {hasSunday&&<div className="calendar-sunday"><span className="muted">Zondag</span>{renderDay(dates[6],first)}</div>}
   </div>;
  })}
- {weekMenu&&<WeekOptions first={weekMenu} s={s} onClose={()=>setWeekMenu(null)} onClear={()=>runWeek(weekMenu,true)} onEditDay={day=>{setWeekMenu(null);onDayEdit(day)}}/>}
+ {weekMenu&&<WeekOptions first={weekMenu} s={s} onClose={()=>setWeekMenu(null)} onShift={shift=>mutate(state=>shiftWeek(state,weekMenu,wholeWeek(weekMenu),shift))} onAction={clear=>runWeek(weekMenu,clear)} onEditDay={day=>{setWeekMenu(null);onDayEdit(day)}}/>}
  {absenceDay&&absenceKind&&<Sheet title={absenceLabel(absenceKind)??'Vrije dag'} onClose={()=>setAbsenceDay(null)}>
   <p className="muted">{dateOf(absenceDay).toLocaleDateString('nl-BE',{weekday:'long',day:'numeric',month:'long'})}</p>
   <button type="button" className="secondary remove-free-day" onClick={()=>{
@@ -331,7 +321,7 @@ function Shifts({s,now,month,onMove,mutate,onDayEdit}:{s:State;now:number;month:
    if(ok){setAbsenceDay(null);toast.success('Vrije dag verwijderd')}
   }}>{absenceKind==='holiday'?'Feestdag verwijderen':'Verlof verwijderen'}</button>
  </Sheet>}
- {mode?<p className="muted calendar-footnote">Je selectie blijft staan als je van maand wisselt.</p>:<details className="calendar-help"><summary>Hoe werkt de kalender?</summary><p className="muted">Onder Vrije dagen plan je verlof en feestdagen. Tik op een gemarkeerde dag om die te verwijderen. Boven elke week kies je je shift. Daar kun je de week invullen of leegmaken. Via Uren pas je de shifturen per dag aan. De gekozen weekdag is betaald vrij; verlof op die dag blijft bewaard maar telt niet mee. Weekacties lopen door over de maandgrens. Zondag verschijnt alleen bij bestaande zondagplanning of afwezigheid. Bij dagen uit een andere maand zie je de maand op de tegel. Na wissen kun je je werkplekken weer invullen. Een zaterdag uit de zotte shift is bij een gewone shift niet ingepland; tik op het herstelicoon om hem weer in te plannen. Een gemarkeerde dag met een pauzeregistratie telt nog als gewerkte dag.</p></details>}
+ {mode?<p className="muted calendar-footnote">Je selectie blijft staan als je van maand wisselt.</p>:<details className="calendar-help"><summary>Hoe werkt de kalender?</summary><p className="muted">Onder Vrije dagen plan je verlof en feestdagen. Tik op een gemarkeerde dag om die te verwijderen. Tik op een dag om te wisselen tussen thuis, kantoor en vrij. Tik op de weekheader om de shift te kiezen, de week in te vullen of leeg te maken en de uren per werkdag te wijzigen. De gekozen weekdag is betaald vrij; verlof op die dag blijft bewaard maar telt niet mee. Weekacties lopen door over de maandgrens. Zondag verschijnt alleen bij bestaande zondagplanning of afwezigheid. Bij dagen uit een andere maand zie je de maand op de tegel. Na wissen kun je je werkplekken weer invullen. Een zaterdag uit de zotte shift is bij een gewone shift niet ingepland; tik op het herstelicoon om hem weer in te plannen. Een gemarkeerde dag met een pauzeregistratie telt nog als gewerkte dag.</p></details>}
  </section>
 }
 const shortDate=new Intl.DateTimeFormat('nl-BE',{day:'numeric',month:'short'});

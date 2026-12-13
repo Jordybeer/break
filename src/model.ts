@@ -205,6 +205,13 @@ export function leavePeriodDays(s:State,from:string,to=from):string[]{
 
 /** Preserve legacy month-row keys; explicit week edits synchronize both parts. */
 export function wholeWeek(k:string):string[]{const d=dateOf(k);d.setDate(d.getDate()-(d.getDay()+6)%7);return Array.from({length:7},(_,i)=>{const a=new Date(d);a.setDate(a.getDate()+i);return datekey(a)})}
+/** ISO-8601 week number, calculated from local date keys without DST-sensitive arithmetic. */
+export function isoWeekNumber(k:string):number{
+ const d=new Date(k+'T00:00:00Z');
+ d.setUTCDate(d.getUTCDate()+4-(d.getUTCDay()||7));
+ const yearStart=Date.UTC(d.getUTCFullYear(),0,1);
+ return Math.ceil(((d.getTime()-yearStart)/86400000+1)/7);
+}
 export function monthRowKey(k:string){const d=dateOf(k),offset=(d.getDay()+6)%7;return datekey(new Date(d.getFullYear(),d.getMonth(),Math.max(1,d.getDate()-offset)))}
 function storedWeekPreset(s:State,k:string):Shift|undefined{return s.weeks[monthRowKey(k)]??s.days[k]?.shift}
 function storedWeekPresets(s:State,keys:string[]){

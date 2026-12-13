@@ -279,3 +279,12 @@ test('shift hours are saved together and can be reset on one date',()=>{
  assert.equal(reset.startOverrides?.[day],null);
  assert.equal(reset.endOverrides?.[day],null);
 });
+
+import {isoWeekNumber} from '../src/model';
+test('ISO week numbers handle Sundays and year boundaries',()=>{
+ assert.equal(isoWeekNumber('2026-12-13'),50);
+ assert.equal(isoWeekNumber('2026-12-14'),51);
+ assert.equal(isoWeekNumber('2027-01-01'),53);
+ assert.equal(isoWeekNumber('2027-01-04'),1);
+ assert.equal(isoWeekNumber('2021-01-01'),53);
+});
