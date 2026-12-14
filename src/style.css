@@ -29,7 +29,7 @@ dialog{margin:auto auto max(10px,env(safe-area-inset-bottom));max-height:85dvh;o
  .bottom-chrome.iphone-standalone{--chrome-inset:max(env(safe-area-inset-bottom,0px),34px)}
 }
 .bottom-chrome .nav{position:relative;bottom:auto;border:0;padding:5px 12px 7px;background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none}
-.timer-dock{max-width:480px;margin:auto;padding:10px 20px 2px}.dock-action{min-height:54px;justify-content:center;position:relative}.dock-label{display:flex;align-items:center;gap:8px}.dock-action.running{justify-content:space-between;padding-inline:16px}.dock-time{font-variant-numeric:tabular-nums;font-weight:650}.dock-urgent{color:#ffdaa4}
+.timer-dock{max-width:480px;margin:auto;padding:10px 20px 2px}.dock-action{min-height:54px;justify-content:center;position:relative}.dock-label{display:flex;align-items:center;gap:8px}.dock-action.running{justify-content:space-between;padding-inline:16px}.dock-time{font-variant-numeric:tabular-nums;font-weight:650}
 main.has-timer-dock{padding-bottom:calc(168px + env(safe-area-inset-bottom))}.time-digits{white-space:nowrap;display:inline-flex;font-variant-numeric:tabular-nums}.time-digits>span{display:inline-flex;align-items:baseline}
 .log-duration span{font-size:11px}.sheet-backdrop{position:fixed;inset:0;z-index:30;background:#151d28;opacity:calc(.48 * (1 - var(--drawer-swipe-progress,0)));transition:opacity 220ms ease}.sheet-backdrop[data-starting-style],.sheet-backdrop[data-ending-style]{opacity:0}
 .sheet-viewport{position:fixed;inset:0;z-index:31;display:flex;justify-content:center;align-items:flex-end;pointer-events:none;padding-inline:10px}
@@ -121,7 +121,7 @@ main.today-page{--today-gap:clamp(7px,1.35dvh,15px);padding-top:calc(10px + env(
 .today-layout{gap:var(--today-gap)}.compact-hero{padding-block:3px 4px}.compact-hero .ring{width:clamp(155px,calc(100dvh - 540px),205px);margin:0 auto 8px}.compact-hero .number{font-size:clamp(40px,6.3dvh,52px)}.compact-hero .inside{gap:6px}.compact-hero .inside>.muted:first-child,.ring-caption{font-size:14px}.hero-hint{font-size:13px;line-height:1.4;margin:0 auto;max-width:100%}
 
 .today-layout .shift-summary{min-height:48px}.today-layout .shift-summary-status,.today-layout .shift-summary-action{font-size:14px}
-.dock-action.running{background:var(--accent);color:white;box-shadow:inset 0 0 0 1px #ffffff26}.dock-action.running .dock-urgent{color:#fff3d4}.outside-confirm{margin-top:16px}
+.outside-confirm{margin-top:16px}
 .calendar-day-cell{display:flex;flex-direction:column;min-width:0;gap:4px}.calendar-day-cell>.day{width:100%;flex-shrink:0}.day-hours{display:flex;flex-direction:column;justify-content:center;align-items:center;min-height:27px;font-size:12px;line-height:1.15;font-weight:500;letter-spacing:0;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--ink)}.day-hours span:first-child{color:var(--muted)}.calendar-day-cell .day[data-paid-free='true']+.day-hours{font-size:10px}
 @media(min-height:780px){main.today-page{padding-top:calc(15px + env(safe-area-inset-top))}.today-layout{gap:16px}.compact-hero .ring{width:205px}}
 @media(max-height:650px){main.today-page{--today-gap:6px;padding-top:calc(4px + env(safe-area-inset-top))}.compact-hero .ring{width:150px;margin-bottom:4px}.compact-hero .number{font-size:40px}.today-layout .shift-summary{min-height:44px}}
@@ -146,7 +146,9 @@ main.today-page{--today-gap:clamp(7px,1.35dvh,15px);padding-top:calc(10px + env(
  --calendar-home:#435369;--calendar-office:#465b92
 }}
 .primary,.primary.running{background:var(--button-fill);color:var(--button-text)}
-.dock-action.running .dock-urgent{color:inherit}
+.dock-action.running{background:var(--paper);color:var(--ink);box-shadow:inset 0 0 0 1px var(--control-border);overflow:hidden}
+.dock-action.running::before{content:"";position:absolute;inset:1px;pointer-events:none;border-radius:inherit;background-color:color-mix(in srgb,var(--dock-progress-color) 40%,var(--paper));transform:scaleX(var(--dock-progress,0));transform-origin:left center;transition:transform .45s linear,background-color .45s linear}
+.dock-action.running>span{position:relative}
 .ring .progress{stroke:var(--indicator)}.ring .progress.urgent{stroke:var(--urgent)}.ring .progress.over{stroke:var(--warn)}
 button:focus-visible,input:focus-visible,select:focus-visible,.file-label:focus-within{outline-color:var(--focus)}
 .day.today,.day.picked,.day.picked.today{outline-color:var(--focus)}
