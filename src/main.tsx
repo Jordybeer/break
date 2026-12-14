@@ -1,7 +1,7 @@
 import {useState,useEffect,useRef,useCallback,useMemo,memo,lazy,Suspense, type CSSProperties, type FormEvent, type ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
 import {motion,AnimatePresence,MotionConfig,useReducedMotion} from 'motion/react';
-import {KEY,LIMIT,SESSION,initial,parseState,fmt,signed,datekey,dateOf,clock,localTime,pauseEntryTimes,presets,sum,elapsed,monthDays,weeksFor,stats,toggle,cycle,bulk,shiftWeek,compensate,dueAlerts,validLog,budgetSummary,timerStatus,workdayStatus,workMinutes,plannedWorkday,absenceLabel,setAbsence,leavePeriodDays,weekPreset,shiftTimes,isPaidFree,isZotteSunday,weekWorkKeys,effectiveAbsence,isDormantSaturday,effectiveShiftTimes,effectiveDayLimit,timeAt,hasStartOverride,hasEndOverride,setShiftHours,notificationPrefs,pauseAlertTiming,ALERT_LEADS,SHIFT_LEADS,dueShiftReminder,currentPauseAlert,lunchTimes,setLunch,zotteFreeDay,setZotteFreeDay,setOfficeDays,freeDayChangeDate,wholeWeek,weekAction,applyWeekAction,restoreClearedDays,type ClearedDays,type NotificationPrefs,type Absence,type State,type Log,type Shift} from './model';
+import {KEY,LIMIT,SESSION,initial,parseState,fmt,signed,datekey,dateOf,clock,localTime,pauseEntryTimes,presets,sum,elapsed,monthDays,weeksFor,stats,toggle,cycle,bulk,shiftWeek,compensate,dueAlerts,validLog,budgetSummary,extraPauseBalance,timerStatus,workdayStatus,workMinutes,plannedWorkday,absenceLabel,setAbsence,leavePeriodDays,weekPreset,shiftTimes,isPaidFree,isZotteSunday,weekWorkKeys,effectiveAbsence,isDormantSaturday,effectiveShiftTimes,effectiveDayLimit,timeAt,hasStartOverride,hasEndOverride,setShiftHours,notificationPrefs,pauseAlertTiming,ALERT_LEADS,SHIFT_LEADS,dueShiftReminder,currentPauseAlert,lunchTimes,setLunch,zotteFreeDay,setZotteFreeDay,setOfficeDays,freeDayChangeDate,wholeWeek,weekAction,applyWeekAction,restoreClearedDays,type ClearedDays,type NotificationPrefs,type Absence,type State,type Log,type Shift} from './model';
 import {BACKUP_KEY,persistChange,showAlert,prepareOffline,mergeBackup} from './reliability';
 import {useWebPush,WebPushSettings} from './web-push';
 import type {PauseChartActions} from './pause-chart';
@@ -99,9 +99,10 @@ function Today({s,now,onEdit,onPlan,onHistory,onLunch,onPause,alert,mutate}:{s:S
  const [expanded,setExpanded]=useState(()=>{try{return localStorage.getItem('break-today-expanded')==='true'}catch{return false}});
  const toggleDetails=()=>{const next=!expanded;setExpanded(next);try{localStorage.setItem('break-today-expanded',String(next))}catch{}if(!next&&window.scrollY>0)window.scrollTo({top:0,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})};
  const done=!a&&w.phase==='done';
- const limitReached=status.remaining<=0?'Pauzetijd voor vandaag op':'10 minuten bereikt';
+ const limitReached=status.remaining<=0?(a?.extra?'Maandruimte voor pauzes op':'Pauzetijd voor vandaag op'):'10 minuten bereikt';
  const targetReached=targetLeft!==null&&targetLeft<=0;
- let caption=r<0?'Te veel gepauzeerd':done?'Werkdag klaar · pauzetijd over':'Pauzetijd over';
+ const extraLogged=!a&&r<0&&(extraPauseBalance(s,now)??-1)>=0;
+ let caption=r<0?(extraLogged?'Extra gepauzeerd vandaag':'Te veel gepauzeerd'):done?'Werkdag klaar · pauzetijd over':'Pauzetijd over';
  if(a&&targetLeft!==null){
   const extra=Math.floor(-targetLeft);
   caption=targetReached?'Voorgestelde tijd voorbij'+(extra>0?' · +'+shortDuration(extra):''):`Nog ${shortDuration(Math.ceil(targetLeft))} volgens het voorstel`;
@@ -115,19 +116,21 @@ function Today({s,now,onEdit,onPlan,onHistory,onLunch,onPause,alert,mutate}:{s:S
  }else if(!a&&advice){
   const duration=adviceDuration(advice.durationSeconds),canStart=now>=advice.start;
   const target=adviceClock(advice.preferredStart);
+  const pause=advice.extra?'een extra pauze':'een pauze';
   if(!canStart&&advice.start===advice.end){
    const spoken=advice.durationSeconds%60===0?advice.duration+' minuten':duration;
-   hint=`Om ${target} heb je tijd voor ${lastPauseEnd===null?'':'nog eens '}${spoken}.`;
+   hint=advice.extra?`Om ${target} past een extra pauze van ${spoken}.`:
+    `Om ${target} heb je tijd voor ${lastPauseEnd===null?'':'nog eens '}${spoken}.`;
   }else if(canStart){
    const maximum=advice.lastWindow?advice.maxNowSeconds:null;
    const timeLeft=advice.end-now;
    const showsMaximum=maximum===advice.durationSeconds;
-   hint=showsMaximum?`Nu past tot ${duration} pauze`:`Nu past een pauze van ${duration}`;
+   hint=showsMaximum?`Nu past tot ${duration} ${advice.extra?'extra pauze':'pauze'}`:`Nu past ${pause} van ${duration}`;
    if(timeLeft>0&&timeLeft<=20*60000&&(showsMaximum||timeLeft>=60000))hint+=` · start uiterlijk ${adviceClock(advice.end)}`;
    else if(advice.preferredStart-now>=5*60000)hint+=` · goed moment rond ${target}`;
    if(maximum&&maximum>advice.durationSeconds)hint+=` · tot ${adviceDuration(maximum)} mogelijk`;
   }else{
-   hint=`Rond ${target} past een pauze van ${duration}`;
+   hint=`Rond ${target} past ${pause} van ${duration}`;
    if(advice.preferredStart-advice.start>=5*60000)hint+=` · kan vanaf ${adviceClock(advice.start)}`;
   }
  }else if(!a&&w.phase==='before'){
@@ -135,7 +138,7 @@ function Today({s,now,onEdit,onPlan,onHistory,onLunch,onPause,alert,mutate}:{s:S
  }else if(!a&&w.phase==='working'&&lunch){
   hint=s.deferredPause?.context.startsWith(k+':')?'Later past er geen pauze meer.':`Nog ${workMinutes(w.remaining??0,true)} werken`;
  }
- const limitExceeded=a?status.left<0:r<0;
+ const limitExceeded=a?status.left<0:r<0&&!extraLogged;
  const nearTarget=targetLeft!==null&&targetLeft<=90;
  const ringColor=timerProgressColor(status.progress,!!a,limitExceeded);
  return <div className={'today-layout '+(done?'workday-finished ':'')+(!expanded?'today-focus':'')}>
@@ -736,7 +739,7 @@ function App(){
    }
    const advice=expected?null:nextPause(state,at);
   const targetSeconds=pauseTargetAt(advice,at);
-  const next=toggle(state,at,targetSeconds);
+  const next=toggle(state,at,targetSeconds,advice?.extra);
    if(expected)completed=next.logs.at(-1);
    return next;
   });

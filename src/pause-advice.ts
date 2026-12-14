@@ -1,4 +1,4 @@
-import {effectiveDayLimit,SESSION,datekey,sum,workdayStatus,isPaidFree,isZotteSunday,lunchTimes,effectiveShiftTimes,timeAt,notificationPrefs,type State} from './model';
+import {effectiveDayLimit,SESSION,datekey,sum,workdayStatus,isPaidFree,isZotteSunday,lunchTimes,effectiveShiftTimes,timeAt,notificationPrefs,extraPauseBalance,type State} from './model';
 
 function median(values:number[]){
  const ordered=[...values].sort((a,b)=>a-b);
@@ -103,7 +103,7 @@ type Slot={window:WorkWindow;start:number;at:number;seconds:number;ideal:number}
 type Plan={slots:Slot[];cost:number;longestWork:number;rhythmDistance:number;beforeLunchMargin:boolean};
 type DayInputs={
  day:string;shiftStart:number;shiftEnd:number;lunch:[number,number];
- budget:number;logs:State['logs'];gap:number;preference:number;
+ budget:number;extra:boolean;logs:State['logs'];gap:number;preference:number;
  ranked?:{context:string;at:number;usual:number;plan:Slot[]};
 };
 
@@ -114,9 +114,11 @@ function pauseDay(s:State,day:string):DayInputs|null{
  if(cached?.day===day)return cached;
  const shift=effectiveShiftTimes(s,day),lunch=lunchTimes(s,day);
  if(!lunch||!shift)return null;
+ const daily=effectiveDayLimit(s,day)-sum(s,day,0,false);
+ const month=daily<=0?extraPauseBalance(s,timeAt(day,shift[0])):null;
  const inputs={
   day,shiftStart:timeAt(day,shift[0]),shiftEnd:timeAt(day,shift[1]),lunch,
-  budget:Math.floor(effectiveDayLimit(s,day)-sum(s,day,0,false)),
+  budget:Math.floor(month??daily),extra:month!==null,
   logs:s.logs.filter(log=>log.day===day),gap:gapPreference(s,day),
   preference:pauseTrend(s,day).preference,
  };
@@ -245,10 +247,10 @@ export function nextPause(s:State,now:number,trend?:PauseTrend){
  if(s.active)return null;
  const day=datekey(new Date(now)),inputs=pauseDay(s,day);
  if(!inputs)return null;
- const {shiftStart,shiftEnd,lunch,budget,gap}=inputs;
+ const {shiftStart,shiftEnd,lunch,budget,extra,gap}=inputs;
  if(now<shiftStart||now>=shiftEnd||budget<MIN_BREAK)return null;
  const last=inputs.logs.reduce((end,log)=>log.end<=now?Math.max(end,log.end):end,0);
- const context=[day,shiftStart,shiftEnd,lunch[0],last,budget].join(':');
+ const context=[day,shiftStart,shiftEnd,lunch[0],last,budget].join(':')+(extra?':extra':'');
  const later=s.deferredPause?.context===context?s.deferredPause.after:0;
  const earliest=Math.max(last?last+MIN_PAUSE_GAP:0,later);
  const usual=Math.min(budget,Math.max(180,Math.round(trend?.preference??inputs.preference)*60));
@@ -281,7 +283,7 @@ export function nextPause(s:State,now:number,trend?:PauseTrend){
  const shortNowSeconds=start>now&&openNow&&openNow.opens!==window.opens&&availableNow>=MIN_BREAK&&
   openNow.closes-now<Math.max(USEFUL_BREAK,seconds)*1000?availableNow:null;
  const lastWindow=window.closes===currentWindows.at(-1)?.closes;
- return {day,anchor:window.anchor,context,start,end,closes:window.closes,duration:seconds/60,durationSeconds:seconds,
+ return {day,anchor:window.anchor,context,start,end,closes:window.closes,duration:seconds/60,durationSeconds:seconds,extra,
   preferredStart,reminderStart,lastWindow,maxNowSeconds:start<=now?availableNow:null,shortNowSeconds};
 }
 

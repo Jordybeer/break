@@ -4,7 +4,7 @@ export type DayState = 1 | 2;
 export type Absence = 'leave' | 'holiday';
 export type Shift = 'day' | 'early' | 'late' | 'zotte';
 export type Log = {id:string;day:string;start:number;end:number};
-export type Active = {day:string;start:number;targetSeconds?:number};
+export type Active = {day:string;start:number;targetSeconds?:number;extra?:true};
 export const ALERT_LEADS=[300,180,120,90,60,30] as const;
 export const SHIFT_LEADS=[0,5,15,30,60] as const;
 export type NotificationPrefs={leads:number[];session:boolean;budget:boolean;shiftLead:number;smart?:boolean};
@@ -29,7 +29,8 @@ export function parseState(raw:string|null):State {
  if(s.deferredPause!==undefined&&(!s.deferredPause||typeof s.deferredPause.context!=='string'||!Number.isFinite(s.deferredPause.after)))throw Error('Ongeldig uitgesteld pauzevoorstel');
  if(s.shiftNoticeDay!==undefined&&!validDateKey(s.shiftNoticeDay))throw Error('Ongeldige shiftmelding');
  const valid=(x:unknown):x is Active=>!!x&&typeof x==='object'&&typeof (x as Active).day==='string'&&Number.isFinite((x as Active).start);
- if(s.active!==null&&(!valid(s.active)||(s.active.targetSeconds!==undefined&&!validPauseTarget(s.active.targetSeconds))))throw Error('Ongeldige actieve pauze');
+ if(s.active!==null&&(!valid(s.active)||(s.active.targetSeconds!==undefined&&!validPauseTarget(s.active.targetSeconds))||
+  (s.active.extra!==undefined&&(s.active.extra!==true||s.active.targetSeconds===undefined))))throw Error('Ongeldige actieve pauze');
  if(s.logs.some(x=>!valid(x)||typeof x.id!=='string'||!Number.isFinite(x.end)||x.end<x.start))throw Error('Ongeldige historiek');
  return s;
 }
@@ -81,10 +82,13 @@ export function stats(s:State,d:Date,now:number){
 function validPauseTarget(value:unknown):value is number{
  return typeof value==='number'&&value>=120&&value<=SESSION&&Number.isInteger(value);
 }
-export function toggle(s:State,now:number,targetSeconds?:number):State{
+export function toggle(s:State,now:number,targetSeconds?:number,extra=false):State{
  if(s.active)return {...s,logs:[...s.logs,{id:crypto.randomUUID?.()??String(now),day:s.active.day,start:s.active.start,end:Math.max(now,s.active.start)}],active:null};
  const active:Active={day:datekey(new Date(now)),start:now};
- if(validPauseTarget(targetSeconds))active.targetSeconds=targetSeconds;
+ if(validPauseTarget(targetSeconds)){
+  active.targetSeconds=targetSeconds;
+  if(extra&&(extraPauseBalance(s,now)??0)>=targetSeconds)active.extra=true;
+ }
  return {...s,active,alerts:[]};
 }
 export function cycle(s:State,k:string,_w:string):State{if(effectiveAbsence(s,k)||isPaidFree(s,k)||isZotteSunday(s,k))return s;const days={...s.days},shift=weekPreset(s,k);if(isDormantSaturday(s,k)){days[k]={s:days[k].s,shift,zotteOnly:false};return {...s,days}}const n=((days[k]?.s||0)+1)%3;if(n===0)delete days[k];else days[k]={...days[k],s:n as DayState,shift,...(dateOf(k).getDay()===6?{zotteOnly:days[k]?.zotteOnly??(shift==='zotte')}:{})};return {...s,days}}
@@ -108,23 +112,25 @@ export function pauseAlertTiming(s:State,now:number){
  const active=s.active;
  if(!active)return null;
  const limit=effectiveDayLimit(s,active.day);
- const budget=Math.max(0,limit-sum(s,active.day,now,false));
+ const extra=active.extra===true;
+ const room=extra?(extraPauseBalance(s,active.start)??0):limit-sum(s,active.day,now,false);
+ const budget=Math.max(0,room);
  const hardDeadline=Math.min(SESSION,budget);
  const beforeGoal=active.targetSeconds!==undefined&&active.targetSeconds<hardDeadline;
- return {limit,budget,beforeGoal,deadline:Math.min(hardDeadline,active.targetSeconds??hardDeadline)};
+ return {limit,budget,beforeGoal,extra,deadline:Math.min(hardDeadline,active.targetSeconds??hardDeadline)};
 }
 export function dueAlerts(s:State,now:number){
  const timing=pauseAlertTiming(s,now);
  if(!timing)return [];
- const {limit,budget,beforeGoal,deadline}=timing,e=elapsed(s,now),prefs=notificationPrefs(s);
- const desc=budget<SESSION?'je '+limit/60+' minuten voor vandaag op zijn':'je 10 minuten in pauze bent';
+ const {limit,budget,beforeGoal,deadline,extra}=timing,e=elapsed(s,now),prefs=notificationPrefs(s);
+ const desc=budget<SESSION?(extra?'je maandruimte op is':'je '+limit/60+' minuten voor vandaag op zijn'):'je 10 minuten in pauze bent';
  const remaining=alertDuration(Math.ceil(Math.max(0,deadline-e)));
  const leadMessage='Nog '+remaining+(beforeGoal?'.':' voordat '+desc+'.');
  const alerts:[string,number,string][]=[...prefs.leads].sort((a,b)=>b-a).filter(lead=>lead<deadline||lead===90||lead===30).map(lead=>[
   lead===90?'8.5':lead===30?'9.5':'lead-'+lead,Math.max(0,deadline-lead),leadMessage,
  ]);
  if(prefs.session)alerts.push(['10',SESSION,'Je bent nu 10 minuten in pauze.']);
- if(prefs.budget)alerts.push(['budget',budget,'Je hebt vandaag '+limit/60+' minuten gepauzeerd.']);
+ if(prefs.budget)alerts.push(['budget',budget,extra?'Je maandruimte voor pauzes is op.':'Je hebt vandaag '+limit/60+' minuten gepauzeerd.']);
  return alerts.filter(([id,limit])=>e>=limit&&!s.alerts.includes(id)).sort((a,b)=>a[1]-b[1]);
 }
 function alertDuration(seconds:number){const m=Math.floor(seconds/60),r=seconds%60;return [m?m+' min':'',r?r+' sec':''].filter(Boolean).join(' ')||'0 sec'}
@@ -133,7 +139,10 @@ export function currentPauseAlert(s:State,now:number,due:ReturnType<typeof dueAl
  const last=due.at(-1), timing=pauseAlertTiming(s,now);
  return last&&(last[0]==='10'||last[0]==='budget'||(timing&&timing.deadline>elapsed(s,now)))?last:null;
 }
-export function alertTitle(id:string,limit=LIMIT,beforeGoal=false){return id==='10'?'10 minuten gepauzeerd':id==='budget'?'Je '+limit/60+' minuten zijn op':beforeGoal?'Voorgestelde tijd bijna voorbij':'Bijna aan je pauzelimiet'}
+export function alertTitle(id:string,limit=LIMIT,beforeGoal=false,extra=false){
+ return id==='10'?'10 minuten gepauzeerd':id==='budget'?(extra?'Je maandruimte is op':'Je '+limit/60+' minuten zijn op'):
+  beforeGoal?'Voorgestelde tijd bijna voorbij':extra?'Bijna aan je maandlimiet':'Bijna aan je pauzelimiet';
+}
 /** Best-effort once per day; no outdated reminders after the shift. */
 export function dueShiftReminder(s:State,now:number){
  const day=datekey(new Date(now)),lead=notificationPrefs(s).shiftLead,w=workdayStatus(s,now);
@@ -153,10 +162,23 @@ export function budgetSummary(s:State,month:Date,now:number){
  const count=st.past.length+st.future.length;
  return {...st,balance,closedBalance,open,project:count?projectedTotal/count:0};
 }
+const extraBalanceCache=new WeakMap<State,{day:string;balance:number|null}>();
+
+/** Use the same settled balance as Inzichten, with the running pause excluded. */
+export function extraPauseBalance(s:State,now:number):number|null{
+ const day=datekey(new Date(now)),cached=extraBalanceCache.get(s);
+ if(cached?.day===day)return cached.balance;
+ const eligible=plannedWorkday(s,day)&&effectiveDayLimit(s,day)===LIMIT&&sum(s,day,now,false)>=LIMIT;
+ const balance=eligible?budgetSummary(s.active?{...s,active:null}:s,dateOf(day),now).balance:null;
+ extraBalanceCache.set(s,{day,balance});
+ return balance;
+}
 export function timerStatus(s:State,now:number){
  const today=datekey(new Date(now)),day=s.active?.day??today,limit=effectiveDayLimit(s,day);
- const used=sum(s,day,now),e=elapsed(s,now),remaining=limit-used;
- const allowance=s.active?Math.max(0,Math.min(SESSION,limit-sum(s,day,now,false))):limit;
+ const e=elapsed(s,now);
+ const room=s.active?.extra?(extraPauseBalance(s,s.active.start)??0):limit-sum(s,day,now,false);
+ const remaining=room-e;
+ const allowance=s.active?Math.max(0,Math.min(SESSION,room)):limit;
  const left=Math.min(SESSION-e,remaining),urgent=!!s.active&&left<=90,over=!!s.active?left<=0:remaining<0;
  const target=s.active?.targetSeconds,scale=target??allowance;
  const targetLeft=target===undefined?null:target-e;

@@ -1,7 +1,7 @@
 import {materializePushJobs,pushCandidates} from '../src/push-schedule';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {initial,type State,setAbsence,setLunch,setShiftEnd,setShiftHours,timerStatus,effectiveDayLimit,LIMIT,parseState,toggle} from '../src/model';
+import {initial,type State,budgetSummary,pauseAlertTiming,setAbsence,setLunch,setShiftEnd,setShiftHours,timerStatus,effectiveDayLimit,LIMIT,parseState,toggle} from '../src/model';
 import {gapPreference,legalPauseWindows,nextPause,pauseAdvice,pauseTargetAt,pauseTrend,postponePause,smartPauseReminder} from '../src/pause-advice';
 const day='2026-12-01', at=(clock:string)=>new Date(day+'T'+clock+':00').getTime();
 const base:State={...initial(),days:{[day]:{s:1,shift:'day'}}};
@@ -300,4 +300,66 @@ test('show the remaining pre-lunch break when the main recommendation starts in 
  const active=toggle(s,now,pauseTargetAt(advice,now));
  assert.equal(active.active?.targetSeconds,360);
  assert.ok(pushCandidates(active,now).some(job=>job.kind==='timer'&&job.dueAt===now+330_000));
+});
+
+const extraDay='2026-12-15',previousDay='2026-12-14';
+const onDay=(day:string,time:string)=>new Date(day+'T'+time).getTime();
+const extraNow=onDay(extraDay,'14:10:00');
+function extraFixture(room:number,spent=1800){
+ const s=setLunch({...initial(),days:{
+  [previousDay]:{s:1,shift:'day'},[extraDay]:{s:1,shift:'day'},'2026-12-16':{s:1,shift:'day'},
+ },notificationPrefs:{leads:[30],session:true,budget:true,shiftLead:0}},extraDay,'12:00');
+ const start=onDay(previousDay,'10:00:00');
+ s.logs=[
+  {id:'month',day:previousDay,start,end:start+(1800-room)*1000},
+  {id:'p1',day:extraDay,start:onDay(extraDay,'09:40:00'),end:onDay(extraDay,'09:50:00')},
+  {id:'p2',day:extraDay,start:onDay(extraDay,'10:40:00'),end:onDay(extraDay,'10:50:00')},
+  {id:'p3',day:extraDay,start:onDay(extraDay,'13:00:00'),end:onDay(extraDay,'13:00:00')+(spent-1200)*1000},
+ ];
+ return s;
+}
+test('after 30 minutes, an extra proposal uses only earned month room and Start uses its exact target',()=>{
+ const s=extraFixture(423.5);
+ const advice=nextPause(s,extraNow);
+ assert.ok(advice?.extra,'should show an explicitly extra proposal');
+ assert.equal(advice.durationSeconds,423);
+ assert.ok(advice.end+423_000<=onDay(extraDay,'16:30:00'));
+ assert.ok(pushCandidates(s,onDay(extraDay,'13:11:00')).some(job=>job.kind==='pause'&&/extra pauze/.test(job.body)));
+ const target=pauseTargetAt(advice,extraNow);
+ const active=toggle(s,extraNow,target,advice.extra);
+ const restored=parseState(JSON.stringify(active));
+ assert.equal(restored.active?.targetSeconds,423);
+ assert.equal(restored.active?.extra,true);
+ assert.equal(timerStatus(restored,extraNow).remaining,423.5);
+ assert.equal(pauseAlertTiming(restored,extraNow)?.deadline,423);
+ const jobs=pushCandidates(restored,extraNow);
+ assert.ok(jobs.some(job=>job.kind==='timer'&&job.dueAt===extraNow+393_000&&/voorgestelde pauze/.test(job.body)));
+ assert.ok(!jobs.some(job=>job.dueAt===extraNow));
+ const logged=toggle(restored,extraNow+423_000);
+ assert.equal(budgetSummary(logged,new Date(extraNow),extraNow+423_000).balance,.5);
+ assert.equal(nextPause(logged,onDay(extraDay,'15:30:00')),null);
+});
+test('extra advice respects exhausted month room, the two minute threshold and the daily allowance first',()=>{
+ assert.equal(nextPause(extraFixture(0),extraNow),null);
+ assert.equal(nextPause(extraFixture(119.999),extraNow),null);
+ assert.equal(nextPause(extraFixture(120),extraNow)?.durationSeconds,120);
+ assert.equal(nextPause(extraFixture(423.5,2104),extraNow),null);
+ assert.equal(nextPause(extraFixture(423.5,1920),extraNow)?.durationSeconds,303);
+ assert.equal(nextPause(extraFixture(1200),onDay(extraDay,'15:50:00'))?.durationSeconds,600);
+ const lastMonth=extraFixture(423.5);
+ delete lastMonth.days[previousDay];
+ lastMonth.days['2026-11-30']={s:1,shift:'day'};
+ const oldStart=onDay('2026-11-30','10:00:00');
+ lastMonth.logs[0]={id:'old',day:'2026-11-30',start:oldStart,end:oldStart+1_376_500};
+ assert.equal(nextPause(lastMonth,extraNow),null);
+ assert.equal(nextPause(extraFixture(423.5,1799),extraNow),null);
+ const normal=nextPause(extraFixture(423.5,1500),extraNow);
+ assert.equal(normal?.durationSeconds,300);
+ assert.equal(normal?.extra,false);
+
+ const half=setLunch(setShiftEnd(extraFixture(423.5),extraDay,'12:30'),extraDay,'12:00');
+ half.logs=half.logs.filter(log=>log.day!==extraDay);
+ half.logs.push({id:'half',day:extraDay,start:onDay(extraDay,'09:15:00'),end:onDay(extraDay,'09:30:00')});
+ assert.equal(effectiveDayLimit(half,extraDay),900);
+ assert.equal(nextPause(half,onDay(extraDay,'11:00:00')),null);
 });
