@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {BlobPreconditionFailedError} from '@vercel/blob';
+import {BlobError,BlobPreconditionFailedError,BlobStoreNotFoundError} from '@vercel/blob';
 import {privateDeviceStore} from '../server/push-runtime.js';
 import type {Device} from '../server/push-service.js';
 
@@ -62,4 +62,21 @@ test('preview and production use different device records in the same Blob store
  await production.store.get(key);
  assert.deepEqual(preview.paths,['break-polish-web-push/v1/devices/'+key+'.json']);
  assert.deepEqual(production.paths,['break-production-web-push/v1/devices/'+key+'.json']);
+});
+
+test('reports only a safe classification for Blob write failures',async context=>{
+ const warn=context.mock.method(console,'warn',()=>{});
+ const missing=new BlobStoreNotFoundError();
+ missing.message='private diagnostic value';
+ const restricted=new BlobError('OIDC is enabled for this project, but not for the Preview environment.');
+ for(const [failure,reason] of [[missing,'store_not_found'],[restricted,'oidc_environment'],[new Error('private diagnostic value'),'unexpected']] as const){
+  const store=privateDeviceStore(auth,{
+   async get(){return null},
+   async put(){throw failure},
+   async del(){},
+  });
+  await assert.rejects(store.set(key,record,null),error=>error===failure);
+  assert.deepEqual(warn.mock.calls.at(-1)?.arguments,['Push device storage unavailable',{step:'registration_write',reason}]);
+ }
+ assert.doesNotMatch(JSON.stringify(warn.mock.calls),/private diagnostic value/);
 });

@@ -1,4 +1,7 @@
-import { BlobPreconditionFailedError, del, get, put } from "@vercel/blob";
+import {
+  BlobAccessError, BlobError, BlobPreconditionFailedError, BlobServiceNotAvailable,
+  BlobServiceRateLimited, BlobStoreNotFoundError, BlobStoreSuspendedError, del, get, put,
+} from "@vercel/blob";
 import { CLOUD_EVENT_TYPE_V2BETA, QueueClient } from "@vercel/queue";
 import { sendNotification, WebPushError } from "web-push";
 import { getPushConfig, PUSH_TOPIC, queueTiming, signedQueueMessages } from "./push-configuration.js";
@@ -10,6 +13,19 @@ const config = getPushConfig(process.env);
 function requireDeviceVersion(version: string): string {
   if (!version.trim() || /^W\//i.test(version.trim())) throw new PushStepError("registration_version");
   return version;
+}
+
+function blobWriteFailure(error: unknown) {
+  if (error instanceof BlobAccessError) return "access_denied";
+  if (error instanceof BlobStoreNotFoundError) return "store_not_found";
+  if (error instanceof BlobStoreSuspendedError) return "store_suspended";
+  if (error instanceof BlobServiceRateLimited) return "rate_limited";
+  if (error instanceof BlobServiceNotAvailable) return "service_unavailable";
+  if (!(error instanceof BlobError)) return "unexpected";
+  // The SDK exposes these specific authentication failures through BlobError.
+  if (error.message.startsWith("Vercel Blob: OIDC is enabled for this project, but not for the ")) return "oidc_environment";
+  if (error.message.startsWith("Vercel Blob: No blob credentials found.")) return "missing_credentials";
+  return "blob_error";
 }
 
 type PushConfig = NonNullable<typeof config>;
@@ -30,6 +46,7 @@ export function privateDeviceStore(auth: PushConfig["blob"], blob = { get, put, 
       return { version: requireDeviceVersion(result.blob.etag), value };
     },
     async set(key, value, version) {
+      const match = version === null ? {} : { ifMatch: requireDeviceVersion(version) };
       try {
         await blob.put(path(key), JSON.stringify(value), {
           ...auth,
@@ -38,11 +55,12 @@ export function privateDeviceStore(auth: PushConfig["blob"], blob = { get, put, 
           addRandomSuffix: false,
           allowOverwrite: version !== null,
           ttlDays: 30,
-          ...(version === null ? {} : { ifMatch: requireDeviceVersion(version) }),
+          ...match,
         });
         return true;
       } catch (error) {
         if (error instanceof BlobPreconditionFailedError) return false;
+        console.warn("Push device storage unavailable", { step: "registration_write", reason: blobWriteFailure(error) });
         throw error;
       }
     },
