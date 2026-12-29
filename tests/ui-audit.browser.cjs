@@ -274,3 +274,56 @@ test('Vandaag shows the last full opportunity and Later recalculates the late bu
  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('break-local-v1')).active.targetSeconds),292);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
 });
+
+test('Pause entries use the lunch-style time picker and preserve unchanged timestamps', async t => {
+  const page = await open(t);
+  const original = { id: 'precise', day, start: at('09:32:07.123'), end: at('09:42:05.456') };
+  await page.evaluate(log => {
+    const state = JSON.parse(localStorage.getItem('break-local-v1'));
+    localStorage.setItem('break-local-v1', JSON.stringify({ ...state, logs: [log] }));
+  }, original);
+  await page.reload();
+  await button(page, 'Overzicht tonen').click();
+  const logs = () => page.evaluate(() => JSON.parse(localStorage.getItem('break-local-v1')).logs);
+  const edit = page.getByRole('dialog', { name: 'Pauze wijzigen' });
+  async function openEdit() {
+    await page.getByRole('button', { name: /^Historiek/ }).click();
+    await button(page, 'Wijzig').click();
+    await edit.waitFor();
+  }
+  async function save(form) {
+    await form.getByRole('button', { name: 'Opslaan', exact: true }).click();
+    await form.waitFor({ state: 'hidden' });
+  }
+
+  await openEdit();
+  const start = edit.getByLabel('Begin', { exact: true });
+  const end = edit.getByLabel('Einde', { exact: true });
+  assert.equal(await start.getAttribute('type'), 'time');
+  assert.equal(await end.getAttribute('type'), 'time');
+  assert.equal(await start.inputValue(), '09:32');
+  assert.equal(await end.inputValue(), '09:42');
+  await save(edit);
+  assert.deepEqual(await logs(), [original]);
+
+  await openEdit();
+  await end.fill('09:31');
+  await edit.getByRole('button', { name: 'Opslaan', exact: true }).click();
+  await edit.getByRole('alert').waitFor();
+  assert.deepEqual(await logs(), [original]);
+  await end.fill('09:45');
+  await save(edit);
+  const edited = { ...original, end: at('09:45:00') };
+  assert.deepEqual(await logs(), [edited]);
+
+  const overview = page.locator('#today-details');
+  await overview.getByRole('button', { name: 'Pauze toevoegen', exact: true }).click();
+  const add = page.getByRole('dialog', { name: 'Pauze toevoegen' });
+  await add.getByLabel('Begin', { exact: true }).fill('09:51');
+  await add.getByLabel('Einde', { exact: true }).fill('09:56');
+  await save(add);
+  const [previous, added] = await logs();
+  assert.deepEqual(previous, edited);
+  assert.deepEqual({ day: added.day, start: added.start, end: added.end },
+    { day, start: at('09:51:00'), end: at('09:56:00') });
+});
