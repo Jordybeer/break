@@ -1,13 +1,13 @@
-# Web Push op polish
+# Web Push
 
-Web Push staat alleen aan op `https://polish.jordy.beer` wanneer de Git-branch `polish` als Vercel Preview draait en de configuratie hieronder aanwezig is. Een preview zonder configuratie geeft `{"enabled":false}` terug op `GET /api/push`.
+Web Push hoort bij één adres per omgeving. `polish` gebruikt `https://polish.jordy.beer` op Vercel Preview. `main` gebruikt `https://break.jordy.beer` op Vercel Production. Zonder passende configuratie geeft `GET /api/push` op het betreffende adres `{"enabled":false}` terug.
 
-## Preview configureren
+## Vercel configureren
 
-1. Koppel een bestaande **private** Vercel Blob-store uitsluitend aan de Preview-omgeving van dit project. Gebruik `BLOB_STORE_ID` met Vercel OIDC of `BLOB_READ_WRITE_TOKEN` voor diezelfde store. Gebruik geen store met productiedata. Controleer beschikbare Blob-, Queue- en Function-quota vóór activering.
-2. Zet `PUSH_PREVIEW_ORIGIN` op `https://polish.jordy.beer`. Zet `PUSH_VAPID_SUBJECT` op een bestaand HTTPS-contactadres of een `mailto:`-adres. Gebruik `npx web-push generate-vapid-keys --json` lokaal en bewaar de sleutels in `PUSH_VAPID_PUBLIC_KEY` en `PUSH_VAPID_PRIVATE_KEY`. Houd de privésleutel uit chat, commits en logs. Beperk deze variabelen tot Preview op `polish`.
-3. Zorg dat Vercel de systeemvariabelen `VERCEL_ENV` en `VERCEL_GIT_COMMIT_REF` beschikbaar maakt. Vercel Queues gebruikt de OIDC-identiteit van de deployment. De topic en private consumer staan in `vercel.json`. Een nieuwe Git Preview-deployment pakt de gewijzigde instellingen op.
-4. Controleer `GET /api/push` op de polish-alias. `enabled: true` bevestigt dat de vereiste configuratie aanwezig is. Een geslaagde testmelding en een geplande melding op een echt toestel bevestigen de verbindingen met de providers.
+1. Gebruik een **private** Vercel Blob-store. Configureer `BLOB_STORE_ID` voor de OIDC-identiteit van de omgeving, of gebruik `BLOB_READ_WRITE_TOKEN` voor de store. De opslagpaden zijn `break-polish-web-push/v1/devices/` voor Preview en `break-production-web-push/v1/devices/` voor Production.
+2. Zet `PUSH_PREVIEW_ORIGIN` op `https://polish.jordy.beer` in Preview voor `polish`. Zet `PUSH_PRODUCTION_ORIGIN` op `https://break.jordy.beer` in Production. Configureer per omgeving `PUSH_VAPID_SUBJECT` met een HTTPS-contactadres of een `mailto:`-adres, en `PUSH_VAPID_PUBLIC_KEY` en `PUSH_VAPID_PRIVATE_KEY` met een eigen VAPID-paar. Genereer het paar lokaal met `npx web-push generate-vapid-keys --json` en houd de privésleutel uit chat, commits en logs.
+3. Maak de Vercel-systeemvariabelen `VERCEL_ENV` en `VERCEL_GIT_COMMIT_REF` beschikbaar. Vercel Queues gebruikt de OIDC-identiteit van de deployment en levert taken aan dezelfde deployment die ze plant. De topic en private consumer staan in `vercel.json`. Een nieuwe Git-deployment neemt de instellingen over.
+4. Controleer `GET /api/push` via het bijbehorende adres. `enabled: true` bevestigt de configuratie. Test daarna registratie, een directe testmelding en een geplande melding.
 
 [Vercel Blob SDK](https://vercel.com/docs/vercel-blob/using-blob-sdk) · [Vercel Queues](https://vercel.com/docs/queues/concepts) · [Apple Web Push](https://developer.apple.com/documentation/usernotifications/sending-web-push-notifications-in-web-apps-and-browsers)
 
@@ -20,6 +20,9 @@ Web Push staat alleen aan op `https://polish.jordy.beer` wanneer de Git-branch `
 
 ## Korte toesteltest
 
-1. Open de polish-preview op een iPhone met iOS 16.4 of nieuwer, voeg break. toe aan het beginscherm en open de app vanaf dat scherm. Schakel meldingen in en stuur een testmelding. Herhaal de registratie en testmelding in Chrome.
+1. Open het te testen adres op een iPhone met iOS 16.4 of nieuwer, voeg break. toe aan het beginscherm en open die installatie. Zet meldingen aan bij Instellingen → Meldingen en kies **Testmelding sturen**. Herhaal de registratie en testmelding in Chrome.
 2. Gebruik een synthetische shift. Start een pauze zodat een ingeschakelde timerwaarschuwing binnen enkele minuten valt. Sluit de app en vergrendel de iPhone. Controleer of de melding binnen haar geldigheidsvenster verschijnt en open de app opnieuw om op dubbele meldingen te controleren.
-3. Herhaal de timerproef, stop de pauze nu vóór de waarschuwing en vergrendel opnieuw. Er hoort geen timerwaarschuwing meer te verschijnen. Schakel meldingen uit en controleer dat nieuwe meldingen uitblijven.
+3. Herhaal de timerproef, stop de pauze nu vóór de waarschuwing en vergrendel opnieuw. Er hoort geen timerwaarschuwing meer te verschijnen.
+4. Kies **Herkoppelen** in Meldingen. Zodra het toestel is losgekoppeld, tik je op **Meldingen opnieuw koppelen** en stuur je een testmelding. Kies daarna **Uitschakelen** en controleer dat nieuwe meldingen uitblijven.
+
+De private Pushtest met wachttijd en foutlog blijft via `polish.jordy.beer` beschikbaar met de bestaande toegangscode.

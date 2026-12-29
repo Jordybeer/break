@@ -11,10 +11,12 @@ const record:Device={
  revision:1,jobs:[],claimed:[],lastTestAt:null,
 };
 
-function mockedStore(header:(headers?:HeadersInit)=>string){
+function mockedStore(header:(headers?:HeadersInit)=>string, environment:"preview"|"production"="preview"){
  let updates=0;
+ const paths:string[]=[];
  const store=privateDeviceStore(auth,{
   async get(pathname,options){
+   paths.push(pathname);
    assert.equal(options.useCache,false);
    const response=Response.json(record);
    const url='https://example.invalid/'+pathname;
@@ -30,8 +32,8 @@ function mockedStore(header:(headers?:HeadersInit)=>string){
    return {url,downloadUrl:url,pathname,contentType:'application/json',contentDisposition:'inline',etag:version};
   },
   async del(){updates++},
- });
- return {store,writes:()=>updates};
+ },environment);
+ return {store,paths,writes:()=>updates};
 }
 
 test('reads the uncompressed blob version for a conditional write on an existing device',async()=>{
@@ -51,4 +53,13 @@ test('rejects a missing or weak read version and never writes an existing record
  await assert.rejects(store.set(key,record,''),/registration_version/);
  await assert.rejects(store.remove(key,''),/registration_version/);
  assert.equal(writes(),0);
+});
+
+test('preview and production use different device records in the same Blob store',async()=>{
+ const preview=mockedStore(()=>version);
+ const production=mockedStore(()=>version,'production');
+ await preview.store.get(key);
+ await production.store.get(key);
+ assert.deepEqual(preview.paths,['break-polish-web-push/v1/devices/'+key+'.json']);
+ assert.deepEqual(production.paths,['break-production-web-push/v1/devices/'+key+'.json']);
 });

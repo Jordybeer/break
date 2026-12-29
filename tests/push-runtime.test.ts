@@ -30,6 +30,18 @@ test("enables the runtime only for the configured preview with a matching VAPID 
   assert.equal(getPushConfig({ ...env, BLOB_STORE_ID: undefined }), null);
 });
 
+test("enables production push only for main with its own configured HTTPS origin", () => {
+  const production = { ...env, VERCEL_ENV: "production", VERCEL_GIT_COMMIT_REF: "main",
+    PUSH_PRODUCTION_ORIGIN: "https://break.jordy.beer" };
+  assert.equal(getPushConfig(production)?.origin, "https://break.jordy.beer");
+  assert.equal(getPushConfig(production)?.environment, "production");
+  assert.equal(getPushConfig(env)?.environment, "preview");
+  assert.equal(getPushConfig({ ...production, VERCEL_GIT_COMMIT_REF: "polish" }), null);
+  assert.equal(getPushConfig({ ...production, PUSH_PRODUCTION_ORIGIN: undefined }), null);
+  assert.equal(getPushConfig({ ...production, PUSH_PRODUCTION_ORIGIN: "https://break.jordy.beer/" }), null);
+  assert.equal(getPushConfig({ ...production, BLOB_STORE_ID: undefined }), null);
+});
+
 test("authenticates both opaque IDs in each scheduler message", () => {
   const config = getPushConfig(env)!;
   const messages = signedQueueMessages(config.vapid.privateKey);
@@ -71,16 +83,23 @@ test("compiled Web Push endpoints load in native Node without TypeScript sources
         await writeFile(join(out, directory, name.replace(/\.ts$/, ".js")), outputText);
       }
     }
-    const statuses = execFileSync(process.execPath, ["--input-type=module", "-e", `
+    const inspect = (origin: string, runtimeEnv: NodeJS.ProcessEnv) => JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", `
       import api from './api/push.js';
+      import privateTest from './api/push-test.js';
       import queue from './api/push-dispatch.js';
-      const origin = 'https://polish.jordy.beer';
+      const origin = ${JSON.stringify(origin)};
       const get = await api.fetch(new Request(origin + '/api/push'));
+      const other = await api.fetch(new Request('https://unconfigured.invalid/api/push'));
       const post = await api.fetch(new Request(origin + '/api/push', {method:'POST'}));
+      const privatePage = await privateTest.fetch(new Request(origin + '/api/push-test'));
       const callback = await queue.fetch(new Request(origin + '/api/push-dispatch'));
-      console.log(JSON.stringify([get.status, await get.json(), post.status, callback.status]));
-    `], { cwd: out, env: { ...process.env, VERCEL_ENV: "preview", PUSH_PREVIEW_ORIGIN: "" }, encoding: "utf8" });
-    assert.deepEqual(JSON.parse(statuses), [200, { enabled: false }, 503, 404]);
+      console.log(JSON.stringify([get.status, (await get.json()).enabled, (await other.json()).enabled, post.status, privatePage.status, callback.status]));
+    `], { cwd: out, env: { ...process.env, ...runtimeEnv }, encoding: "utf8" }));
+    assert.deepEqual(inspect(env.PUSH_PREVIEW_ORIGIN, {...env, PUSH_PREVIEW_ORIGIN: ""}), [200, false, false, 503, 404, 404]);
+    assert.deepEqual(inspect("https://break.jordy.beer", {
+      ...env, VERCEL_ENV: "production", VERCEL_GIT_COMMIT_REF: "main",
+      PUSH_PRODUCTION_ORIGIN: "https://break.jordy.beer", PUSH_TEST_ACCESS_HASH: "1".repeat(64),
+    }), [200, true, false, 403, 404, 404]);
   } finally {
     await rm(out, { recursive: true, force: true });
   }

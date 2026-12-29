@@ -12,8 +12,12 @@ function requireDeviceVersion(version: string): string {
   return version;
 }
 
-export function privateDeviceStore(auth: NonNullable<typeof config>["blob"], blob = { get, put, del }): DeviceStore {
-  const path = (key: string) => "break-polish-web-push/v1/devices/" + key + ".json";
+type PushConfig = NonNullable<typeof config>;
+
+export function privateDeviceStore(auth: PushConfig["blob"], blob = { get, put, del },
+  environment: PushConfig["environment"] = "preview"): DeviceStore {
+  const prefix = environment === "production" ? "break-production-web-push" : "break-polish-web-push";
+  const path = (key: string) => prefix + "/v1/devices/" + key + ".json";
   return {
     async get(key) {
       // Conditional mutations need the version for the uncompressed stored representation.
@@ -61,14 +65,14 @@ function retryAfterSeconds(value: unknown, now: number) {
   return Number.isSafeInteger(seconds) ? Math.max(0, seconds) : undefined;
 }
 
-function initialize(options: NonNullable<typeof config>) {
+function initialize(options: PushConfig) {
   const queue = new QueueClient({ telemetry: { isEnabled: false } });
   const signed = signedQueueMessages(options.vapid.privateKey);
   const service = createPushService({
     origin: options.origin,
     publicKey: options.vapid.publicKey,
-    testAccessHash: process.env.PUSH_TEST_ACCESS_HASH,
-    store: privateDeviceStore(options.blob),
+    testAccessHash: options.environment === "preview" ? process.env.PUSH_TEST_ACCESS_HASH : undefined,
+    store: privateDeviceStore(options.blob, undefined, options.environment),
     now: Date.now,
     async enqueue(message, dueAt, expiresAt) {
       const now = Date.now();
@@ -126,7 +130,7 @@ export async function push(request: Request) {
 }
 
 export async function pushTest(request: Request) {
-  return runtime
+  return runtime && config?.environment === "preview"
     ? runtime.service.handle(request)
     : pushResponse({ error: "not_found" }, 404);
 }

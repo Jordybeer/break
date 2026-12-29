@@ -4,7 +4,7 @@ import {
  PUSH_ALLOWLIST,PUSH_CACHE,PUSH_DEVICE_KEY,PushApiError,PushDevice,pushRequest,type PushPermits,
 } from './push-device';
 
-type Availability='checking'|'unavailable'|'unsupported'|'home-screen'|'worker'|'ready';
+type Availability='checking'|'disabled'|'unavailable'|'unsupported'|'home-screen'|'worker'|'ready';
 type Options={manager:PushManager;key:ArrayBuffer};
 type Feedback='off'|'ready'|'pending'|'invalid';
 
@@ -54,6 +54,7 @@ export function useWebPush(state:State, now:number){
  const [record,setRecord]=useState(device.snapshot()),[availability,setAvailability]=useState<Availability>('checking');
  const [options,setOptions]=useState<Options|null>(null),[feedback,setFeedback]=useState<Feedback>('off');
  const [busy,setBusy]=useState(false),[message,setMessage]=useState('');
+ const [reconnecting,setReconnecting]=useState(false),[availabilityCheck,setAvailabilityCheck]=useState(0);
  const latest=useRef(state);
  latest.current=state;
  const actualState=useCallback(()=>{
@@ -86,7 +87,8 @@ export function useWebPush(state:State, now:number){
     if(!response.ok)throw new Error();
     const config=await response.json();
     if(current!==request||disposed)return;
-    if(config.enabled!==true||typeof config.publicKey!=='string'){set('unavailable');return}
+    if(config?.enabled===false){set('disabled');return}
+    if(config?.enabled!==true||typeof config.publicKey!=='string'){set('unavailable');return}
     const key=Uint8Array.from(atob(config.publicKey.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0));
     if(key.length!==65||key[0]!==4){set('unavailable');return}
     const registration=await navigator.serviceWorker.getRegistration();
@@ -111,7 +113,7 @@ export function useWebPush(state:State, now:number){
    window.removeEventListener('pageshow',inspect);
    document.removeEventListener('visibilitychange',visible);
   };
- },[needsHomeScreen,supported]);
+ },[availabilityCheck,needsHomeScreen,supported]);
 
  const tick=Math.floor(now/10_000);
  useEffect(()=>{void refresh()},[refresh,state,tick]);
@@ -141,6 +143,7 @@ export function useWebPush(state:State, now:number){
    // Start the browser permission/subscription prompt directly in the click handler.
    const subscription=options.manager.subscribe({userVisibleOnly:true,applicationServerKey:options.key});
    await device.enable(subscription);
+   setReconnecting(false);
    setRecord(device.snapshot());
    await refresh(true,true);
   }catch{
@@ -148,12 +151,22 @@ export function useWebPush(state:State, now:number){
   }finally{setBusy(false)}
  }
 
- async function disable(){
+ async function disable(reconnect=false){
   if(busy)return;
-  setBusy(true);setMessage('');
+  setBusy(true);setMessage('');setReconnecting(reconnect);
   try{await device.disable()}
-  catch{setMessage('Uitschakelen lukt nu niet. Probeer opnieuw.')}
+  catch{
+   setReconnecting(false);
+   setMessage(reconnect?'Herkoppelen lukt nu niet. Probeer opnieuw.':'Uitschakelen lukt nu niet. Probeer opnieuw.');
+  }
   finally{setRecord(device.snapshot());setBusy(false)}
+ }
+
+ function checkAvailability(){
+  if(busy)return;
+  setOptions(null);
+  setAvailability('checking');
+  setAvailabilityCheck(value=>value+1);
  }
 
  async function retry(){
@@ -181,7 +194,8 @@ export function useWebPush(state:State, now:number){
 
  return {
   replacesLocal:record!==null,enabled:record?.status==='active',removing:record?.status==='remove',
-  availability,feedback,permissionDenied,busy,message,enable,disable,test,retry,
+  availability,feedback,permissionDenied,busy,message,reconnecting,
+  enable,disable:()=>disable(),reconnect:()=>disable(true),checkAvailability,test,retry,
  };
 }
 
@@ -190,31 +204,43 @@ export function WebPushSettings({push}:{push:ReturnType<typeof useWebPush>}){
   Voor meldingen op iPhone of iPad kies je in Safari <strong>Deel → Zet op beginscherm</strong>. Zet ‘Open als webapp’ aan als je die optie ziet. Open break. via het icoon en zet ze aan bij Instellingen → Meldingen.
  </p>;
  const ready=push.availability==='ready'&&!push.permissionDenied;
- const title=push.removing?'Meldingen worden uitgeschakeld'
+ const reconnect=push.reconnecting||push.feedback==='invalid';
+ const canRecheck=!push.permissionDenied&&['disabled','unavailable','worker'].includes(push.availability);
+ const title=push.removing?(push.reconnecting?'Meldingen worden losgekoppeld':'Meldingen worden uitgeschakeld')
   :push.permissionDenied?'Meldingen zijn geweigerd'
   :push.enabled?'Pushmeldingen staan aan'
   :ready?'Pushmeldingen staan uit':'Pushmeldingen';
+ const availabilityNote={
+  checking:'Even kijken of meldingen beschikbaar zijn.',
+  disabled:'Pushmeldingen zijn nog niet ingesteld voor dit adres.',
+  unavailable:'Meldingen controleren lukt nu niet.',
+  unsupported:'Pushmeldingen zijn niet beschikbaar in deze app of browser.',
+  worker:'Open break. opnieuw of werk de app bij.',
+  ready:'',
+ }[push.availability];
  const note=push.removing?'We ronden dit af zodra je weer verbinding hebt.'
   :push.permissionDenied?'Sta meldingen voor break. toe in de meldingsinstellingen van je toestel of browser.'
+  :!ready?availabilityNote
   :push.enabled?'Meldingen kunnen ook komen als break. dicht is. Je toestel bepaalt wanneer je ze ziet.'
-  :push.availability==='unsupported'?'Pushmeldingen zijn niet beschikbaar in deze app of browser.'
-  :push.availability==='worker'?'Open break. opnieuw of werk de app bij.'
-  :push.availability==='checking'?'Even kijken of meldingen beschikbaar zijn.'
-  :!ready?'Pushmeldingen zijn hier nog niet beschikbaar.'
+  :push.reconnecting?'Koppel dit toestel opnieuw om weer meldingen te krijgen.'
+  :push.feedback==='invalid'?'De toestelregistratie is verlopen. Koppel dit toestel opnieuw.'
   :'Zet pushmeldingen aan op dit toestel. Alleen je toestelregistratie en geplande meldingen worden verstuurd.';
  return <div className="notification-delivery">
   <strong>{title}</strong>
   <p className="muted">{note}</p>
-  {push.enabled&&!push.permissionDenied&&push.feedback==='pending'&&<>
+  {canRecheck&&<button type="button" className="smallbtn" disabled={push.busy} onClick={push.checkAvailability}>Controleer opnieuw</button>}
+  {push.enabled&&ready&&push.feedback==='pending'&&<>
    <p className="muted" role="status">Meldingen worden opnieuw ingepland zodra dat lukt.</p>
-   {ready&&<button type="button" className="smallbtn" disabled={push.busy} onClick={push.retry}>Opnieuw proberen</button>}
+   <button type="button" className="smallbtn" disabled={push.busy} onClick={push.retry}>Opnieuw proberen</button>
   </>}
-  {!push.enabled&&!push.permissionDenied&&push.feedback==='invalid'&&<p className="muted" role="status">De toestelregistratie is verlopen. Zet meldingen opnieuw aan.</p>}
-  {push.enabled&&<div className="row">
+  {push.enabled&&<div className="row" style={{flexWrap:'wrap'}}>
    <button type="button" className="smallbtn" onClick={push.test} disabled={push.busy||!ready}>Testmelding sturen</button>
+   {ready&&<button type="button" className="smallbtn" onClick={push.reconnect} disabled={push.busy}>Herkoppelen</button>}
    <button type="button" className="smallbtn" onClick={push.disable} disabled={push.busy}>Uitschakelen</button>
   </div>}
-  {!push.enabled&&!push.removing&&ready&&<button type="button" className="smallbtn" onClick={push.enable} disabled={push.busy}>Meldingen aanzetten</button>}
+  {!push.enabled&&!push.removing&&ready&&<button type="button" className="smallbtn" onClick={push.enable} disabled={push.busy}>
+   {reconnect?'Meldingen opnieuw koppelen':'Meldingen aanzetten'}
+  </button>}
   {globalThis.location?.hostname==='polish.jordy.beer'&&<p><a href="/?pushtest">Pushtest</a></p>}
   {push.message&&<p className="muted settings-feedback" role="status">{push.message}</p>}
  </div>;

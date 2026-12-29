@@ -10,7 +10,8 @@ const noop = async () => {};
 function settings(overrides: Partial<Push> = {}) {
  return renderToStaticMarkup(createElement(WebPushSettings, {push:{
   replacesLocal:false,enabled:false,removing:false,availability:'ready',feedback:'off',
-  permissionDenied:false,busy:false,message:'',enable:noop,disable:noop,test:noop,retry:noop,...overrides,
+  permissionDenied:false,busy:false,message:'',reconnecting:false,
+  enable:noop,disable:noop,reconnect:noop,checkAvailability:noop,test:noop,retry:noop,...overrides,
  }}));
 }
 
@@ -63,4 +64,24 @@ test('desktop-mode iPad Safari gets the install guide while installed web apps c
  assert.equal(needsPushHomeScreen({userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X)'},false),false);
  assert.equal(needsPushHomeScreen({userAgent:'Mozilla/5.0 (Android)'},false),false);
  assert.match(settings({availability:'home-screen'}),/iPhone of iPad/);
+});
+
+test('distinguishes a server-disabled address and a temporary connection error from browser permissions',()=>{
+ const disabled=settings({availability:'disabled'});
+ assert.match(disabled,/niet ingesteld voor dit adres/);
+ assert.doesNotMatch(disabled,/Meldingen aanzetten|Meldingen zijn geweigerd/);
+ const unavailable=settings({availability:'unavailable'});
+ assert.match(unavailable,/Meldingen controleren lukt nu niet/);
+ assert.match(unavailable,/>Controleer opnieuw<\/button>/);
+});
+
+test('reconnecting clears the old registration before asking for a second tap',()=>{
+ const active=settings({enabled:true,feedback:'ready'});
+ assert.match(active,/>Herkoppelen<\/button>/);
+ const removing=settings({removing:true,reconnecting:true});
+ assert.doesNotMatch(removing,/>Meldingen opnieuw koppelen<\/button>/);
+ const off=settings({reconnecting:true});
+ assert.match(off,/>Meldingen opnieuw koppelen<\/button>/);
+ assert.doesNotMatch(off,/Testmelding sturen/);
+ assert.doesNotMatch(settings({permissionDenied:true,enabled:true}),/>Herkoppelen<\/button>/);
 });

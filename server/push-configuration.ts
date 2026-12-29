@@ -5,9 +5,12 @@ import type { QueueMessage } from "./push-service.js";
 export const PUSH_TOPIC = "break-polish-web-push";
 
 export function getPushConfig(env: NodeJS.ProcessEnv) {
-  if (env.VERCEL_ENV !== "preview" || env.VERCEL_GIT_COMMIT_REF !== "polish") return null;
-  const origin = URL.parse(env.PUSH_PREVIEW_ORIGIN ?? "");
-  if (!origin || origin.protocol !== "https:" || origin.origin !== env.PUSH_PREVIEW_ORIGIN) return null;
+  const preview = env.VERCEL_ENV === "preview" && env.VERCEL_GIT_COMMIT_REF === "polish";
+  const production = env.VERCEL_ENV === "production" && env.VERCEL_GIT_COMMIT_REF === "main";
+  if (!preview && !production) return null;
+  const configuredOrigin = preview ? env.PUSH_PREVIEW_ORIGIN : env.PUSH_PRODUCTION_ORIGIN;
+  const origin = URL.parse(configuredOrigin ?? "");
+  if (!origin || origin.protocol !== "https:" || origin.origin !== configuredOrigin) return null;
   const subject = env.PUSH_VAPID_SUBJECT ?? "";
   const contact = URL.parse(subject);
   if (!contact || (contact.protocol !== "mailto:" && contact.protocol !== "https:")) return null;
@@ -27,6 +30,7 @@ export function getPushConfig(env: NodeJS.ProcessEnv) {
   const storeId = env.BLOB_STORE_ID?.trim();
   if (!token && !storeId) return null;
   return {
+    environment: production ? "production" as const : "preview" as const,
     origin: origin.origin,
     vapid: { subject, publicKey: publicKey.toString("base64url"), privateKey: privateKey.toString("base64url") },
     blob: token ? { token } : { storeId },
