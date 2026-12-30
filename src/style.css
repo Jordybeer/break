@@ -403,3 +403,5 @@ main.today-page{display:flex;flex-direction:column;min-height:100dvh;width:100%}
 
 .push-error-log summary{display:list-item;align-content:center;min-height:44px;cursor:pointer}
 .push-error-log textarea{display:block;width:100%;margin-top:.45rem;resize:vertical;font:inherit;font-size:.875rem}
+
+.welcome-privacy{margin:4px 0}.welcome-privacy .smallbtn{min-height:44px;flex-shrink:0}

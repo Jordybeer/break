@@ -18,7 +18,7 @@ before(async () => {
 
 after(async () => browser?.close());
 
-async function open(t, { width = 390, theme = 'light', standalone = false, desktop = false, lunch = true } = {}) {
+async function open(t, { width = 390, theme = 'light', standalone = false, desktop = false, lunch = true, fresh = false } = {}) {
   const context = await browser.newContext({
     ...devices[desktop ? 'Desktop Chrome' : 'iPhone 13'],
     viewport: { width: desktop ? 1280 : width, height: desktop ? 800 : width === 320 ? 568 : 664 },
@@ -29,9 +29,9 @@ async function open(t, { width = 390, theme = 'light', standalone = false, deskt
   });
   t.after(() => context.close());
   await context.route('**/api/push', route => route.abort());
-  await context.addInitScript(({ day, lunch, standalone }) => {
+  await context.addInitScript(({ day, lunch, standalone, fresh }) => {
     if (standalone) Object.defineProperty(navigator, 'standalone', { value: true });
-    if (localStorage.getItem('break-local-v1')) return;
+    if (fresh || localStorage.getItem('break-local-v1')) return;
     localStorage.setItem('break-local-v1', JSON.stringify({
       days: { [day]: { s: 1, shift: 'day' } },
       lunches: lunch ? { [day]: '12:30' } : {},
@@ -43,7 +43,7 @@ async function open(t, { width = 390, theme = 'light', standalone = false, deskt
       setupSeen: true,
       notificationPrefs: { leads: [30], session: true, budget: true, smart: false, shiftLead: 0 },
     }));
-  }, { day, lunch, standalone });
+  }, { day, lunch, standalone, fresh });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -56,7 +56,8 @@ async function open(t, { width = 390, theme = 'light', standalone = false, deskt
   }
   await page.clock.setFixedTime(at('10:00:00'));
   await page.goto(url);
-  await button(page, 'Start pauze').waitFor();
+  if (fresh) await page.getByRole('dialog', { name: 'Welkom bij break.' }).waitFor();
+  else await button(page, 'Start pauze').waitFor();
   return page;
 }
 
@@ -326,4 +327,25 @@ test('Pause entries use the lunch-style time picker and preserve unchanged times
   assert.deepEqual(previous, edited);
   assert.deepEqual({ day: added.day, start: added.start, end: added.end },
     { day, start: at('09:51:00'), end: at('09:56:00') });
+});
+
+test('Privacy opens during onboarding and stays available under App & gegevens', async t => {
+  const page = await open(t, { width: 320, theme: 'dark', fresh: true });
+  const welcome = page.getByRole('dialog', { name: 'Welkom bij break.' });
+  const privacy = page.getByRole('dialog', { name: 'Privacy' });
+  assert.equal(await welcome.getByText('Je pauzes en shiften blijven op dit toestel.').isVisible(), true);
+  await welcome.getByRole('button', { name: 'Privacy', exact: true }).press('Enter');
+  await privacy.waitFor();
+  assert.equal(await privacy.getByRole('heading', { name: 'Op je toestel' }).isVisible(), true);
+  assert.match(await privacy.innerText(), /tijdelijk de toestelregistratie en geplande meldingen/);
+  assert.match(await privacy.innerText(), /Vercel bewaart technische logs/);
+  await privacy.getByRole('button', { name: 'Terug naar welkom' }).press('Enter');
+  await welcome.getByRole('button', { name: 'Later instellen' }).click();
+  await welcome.waitFor({ state: 'hidden' });
+  await button(page, 'Instellingen').click();
+  await page.getByRole('button', { name: /^App & gegevens/ }).click();
+  await button(page, 'Privacy').click();
+  await privacy.waitFor();
+  await privacy.getByRole('button', { name: 'Terug naar app en gegevens' }).press('Enter');
+  await page.getByRole('dialog', { name: 'App & gegevens' }).waitFor();
 });
