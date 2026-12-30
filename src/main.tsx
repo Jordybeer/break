@@ -4,6 +4,7 @@ import {motion,AnimatePresence,MotionConfig,useReducedMotion} from 'motion/react
 import {KEY,LIMIT,SESSION,initial,parseState,fmt,signed,datekey,dateOf,clock,localTime,pauseEntryTimes,presets,sum,elapsed,monthDays,weeksFor,stats,toggle,cycle,bulk,shiftWeek,compensate,dueAlerts,validLog,budgetSummary,extraPauseBalance,timerStatus,workdayStatus,workMinutes,plannedWorkday,absenceLabel,setAbsence,leavePeriodDays,weekPreset,shiftTimes,isPaidFree,isZotteSunday,weekWorkKeys,effectiveAbsence,isDormantSaturday,effectiveShiftTimes,effectiveDayLimit,timeAt,hasStartOverride,hasEndOverride,setShiftHours,notificationPrefs,pauseAlertTiming,ALERT_LEADS,SHIFT_LEADS,dueShiftReminder,currentPauseAlert,lunchTimes,setLunch,zotteFreeDay,setZotteFreeDay,setOfficeDays,freeDayChangeDate,wholeWeek,weekAction,applyWeekAction,restoreClearedDays,type ClearedDays,type NotificationPrefs,type Absence,type State,type Log,type Shift} from './model';
 import {BACKUP_KEY,persistChange,showAlert,prepareOffline,mergeBackup} from './reliability';
 import {useWebPush,WebPushSettings} from './web-push';
+import {setVisitCounting,startVisitCounting,visitCountingAllowed,visitCountingAvailable} from './visit-analytics';
 import type {PauseChartActions} from './pause-chart';
 import {Drawer} from '@base-ui/react/drawer';
 import NumberFlow from '@number-flow/react';
@@ -647,27 +648,67 @@ function OfficeDaySettings({saved,mutate}:{saved:State['officeDays'];mutate:Muta
  </section>;
 }
 function FreeDaySelect({value,onChange}:{value:number;onChange:(v:number)=>void}){return <select aria-label="Vrije dag bij zotte shift" value={value} onChange={e=>onChange(Number(e.target.value))}>{weekDayNames.map((l,i)=><option key={l} value={i+1}>{l}</option>)}</select>}
+function PrivacyDetails(){
+ const available=visitCountingAvailable();
+ const [allowed,setAllowed]=useState(visitCountingAllowed);
+ const [error,setError]=useState(false);
+ const change=(value:boolean)=>{
+  if(!setVisitCounting(value)){setError(true);return}
+  setError(false);
+  setAllowed(value);
+  if(value)startVisitCounting();
+ };
+ return <div className="settings-help-page">
+  <section>
+   <h3>Op je toestel</h3>
+   <div className="settings-rule-copy"><p className="muted">Je pauzes, shiften en instellingen blijven in deze browser of app. Je hebt geen account nodig. Een back-up bewaar je zelf als bestand.</p></div>
+  </section>
+  <section>
+   <h3>Pushmeldingen</h3>
+   <div className="settings-rule-copy"><p className="muted">Als je pushmeldingen aanzet, bewaart de server tijdelijk de toestelregistratie en geplande meldingen om ze te kunnen versturen.</p></div>
+  </section>
+  <section>
+   <h3>Bezoeken</h3>
+   <div className="settings-rule-copy">
+    <p className="muted">Vercel bewaart technische logs om de site te laten draaien. Als je de bezoekenteller toestaat, telt Vercel bezoeken aan de startpagina zonder cookies. Vercel kan daarbij je browser, geschatte locatie en de verwijzende site verwerken.</p>
+    {!available&&<p className="muted">Je kunt dit instellen op break.jordy.beer.</p>}
+   </div>
+   {available&&<label className="row notification-toggle">
+    <span>Bezoekenteller toestaan</span>
+    <input type="checkbox" role="switch" className="setting-switch" checked={allowed} onChange={event=>change(event.target.checked)}/>
+   </label>}
+   {error&&<p className="muted" role="status">Je keuze kon niet worden bewaard. Probeer opnieuw.</p>}
+  </section>
+ </div>;
+}
 function Welcome({onClose,onStart,mutate}:{onClose:()=>void;onStart:()=>void;mutate:Mutate}){
  const [free,setFree]=useState<number|null>(null);
+ const [privacy,setPrivacy]=useState(false);
  const start=()=>{
   if(mutate(state=>{
    const next=free===null?state:setZotteFreeDay(state,freeDayChangeDate(state,datekey(new Date())),free);
    return {...next,setupSeen:true};
   }))onStart();
  };
- return <Sheet title="Welkom bij break." onClose={onClose}>
+ return <Sheet title={privacy?'Privacy':'Welkom bij break.'} onClose={onClose} onBack={privacy?()=>setPrivacy(false):undefined} backLabel="Terug naar welkom">
+  {privacy?<PrivacyDetails/>:<>
   <p className="welcome-intro">Plan je werkweek en hou je pauzetijd bij.</p>
   <div className="welcome-limits"><span><strong>15–30 min</strong><small>per werkdag</small></span><span><strong>10 min</strong><small>per pauze</small></span></div>
   <details className="welcome-setup">
    <summary>Vrije dag bij zotte shift instellen</summary>
    <label className="row notification-toggle"><span>Betaalde vrije dag</span><FreeDaySelect value={free??3} onChange={setFree}/></label>
   </details>
+  <div className="row welcome-privacy">
+   <p className="muted">Je pauzes en shiften blijven op dit toestel.</p>
+   <button type="button" className="smallbtn" onClick={()=>setPrivacy(true)}>Privacy</button>
+  </div>
   <button className="primary welcome-start" onClick={start}>Plan mijn shiften</button><button className="smallbtn welcome-skip" onClick={onClose}>Later instellen</button>
+  </>}
  </Sheet>
 }
-function Settings({s,onClose,mutate,offline,keepAwake,setKeepAwake,awake,push}:{s:State;onClose:()=>void;mutate:Mutate;offline:string;keepAwake:boolean;setKeepAwake:(v:boolean)=>void;awake:boolean;push:ReturnType<typeof useWebPush>}){const [msg,setMsg]=useState(''),[pending,setPending]=useState<string|null>(null);const from=freeDayChangeDate(s,datekey(new Date()));const [page,setPage]=useState<'root'|'work'|'notices'|'data'|'help'>('root');
+function Settings({s,onClose,mutate,offline,keepAwake,setKeepAwake,awake,push}:{s:State;onClose:()=>void;mutate:Mutate;offline:string;keepAwake:boolean;setKeepAwake:(v:boolean)=>void;awake:boolean;push:ReturnType<typeof useWebPush>}){const [msg,setMsg]=useState(''),[pending,setPending]=useState<string|null>(null);const from=freeDayChangeDate(s,datekey(new Date()));const [page,setPage]=useState<'root'|'work'|'notices'|'data'|'help'|'privacy'>('root');
  const [noticesBack,setNoticesBack]=useState<'root'|'help'>('root');
- const title={root:'Instellingen',work:'Werkregeling',notices:'Meldingen',data:'App & gegevens',help:'Uitleg'}[page];
+ const title={root:'Instellingen',work:'Werkregeling',notices:'Meldingen',data:'App & gegevens',help:'Uitleg',privacy:'Privacy'}[page];
  const menu=[{id:'work',icon:'shifts',label:'Werkregeling',detail:s.officeDays?s.officeDays.map(day=>officeWeekdays[day-1]).join(' en ')+' op kantoor':weekDayNames[zotteFreeDay(s,from)-1]+' vrij bij zotte shift'},{id:'notices',icon:'bell',label:'Meldingen',detail:'Pauzemeldingen '+(notificationPrefs(s).smart===false?'uit':'aan')},{id:'data',icon:'phone',label:'App & gegevens',detail:'Scherm en back-up'}] as const;
  const navigate=(v:typeof page)=>{
   if(page==='data'&&v!=='data')setPending(null);
@@ -675,8 +716,8 @@ function Settings({s,onClose,mutate,offline,keepAwake,setKeepAwake,awake,push}:{
   setMsg('');
   setPage(v);
  };
- const back=page==='notices'?noticesBack:'root';
- return <Sheet blurBackground onClose={onClose} title={title} onBack={page==='root'?undefined:()=>navigate(back)} backLabel={back==='help'?'Terug naar uitleg':undefined}>
+ const back=page==='privacy'?'data':page==='notices'?noticesBack:'root';
+ return <Sheet blurBackground onClose={onClose} title={title} onBack={page==='root'?undefined:()=>navigate(back)} backLabel={back==='data'?'Terug naar app en gegevens':back==='help'?'Terug naar uitleg':undefined}>
  {page==='root'&&<><div className="settings-menu">{menu.map(item=><motion.button type="button" className="settings-menu-row" key={item.id} whileTap={{scale:.98}} onClick={()=>navigate(item.id)}><span className="settings-menu-icon"><Icon name={item.icon}/></span><span className="settings-menu-copy"><strong>{item.label}</strong><span className="muted">{item.detail}</span></span><Icon name="right"/></motion.button>)}<button type="button" className="settings-menu-row settings-help-row" onClick={()=>navigate('help')}><span>Uitleg</span><Icon name="right"/></button></div><p className="muted settings-version">break. · v0.14.15</p></>}
  {page==='work'&&<><section className="notification-settings"><label className="row notification-toggle"><span>Vrije dag bij zotte shift</span><FreeDaySelect value={zotteFreeDay(s,from)} onChange={v=>{if(mutate(x=>setZotteFreeDay(x,freeDayChangeDate(x,datekey(new Date())),v)))toast.success('Vrije dag aangepast',{description:'Controleer je planning.'})}}/></label><p className="muted">Geldt vanaf {dateOf(from).toLocaleDateString('nl-BE',{weekday:'short',day:'numeric',month:'short'})}. Eerdere weken blijven ongewijzigd. Controleer je planning.</p></section><OfficeDaySettings saved={s.officeDays} mutate={mutate}/></>}
  {page==='help'&&<div className="settings-help-page">
@@ -705,7 +746,8 @@ function Settings({s,onClose,mutate,offline,keepAwake,setKeepAwake,awake,push}:{
   </section>
  </div>}
  {page==='notices'&&<><WebPushSettings push={push}/><NotificationSettings s={s} mutate={mutate}/></>}
- {page==='data'&&<>{'wakeLock' in navigator&&<label className="row wake-option"><span>Scherm aan tijdens je pauze{keepAwake&&s.active&&!awake?' · niet actief':''}</span><input type="checkbox" role="switch" className="setting-switch" checked={keepAwake} onChange={e=>setKeepAwake(e.target.checked)}/></label>}<div className="settings-actions"><button className="secondary" onClick={()=>exportData(s)}>Back-up maken (JSON)</button><button className="secondary" onClick={()=>{try{const raw=localStorage.getItem(BACKUP_KEY);if(!raw){setMsg("Nog geen vorige versie opgeslagen.");return;}const url=URL.createObjectURL(new Blob([raw],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="break-vorige-versie.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch{setMsg("Backup niet beschikbaar.")}}}>Vorige back-up downloaden</button></div><div className="import-area"><h3>Gegevens overzetten</h3><p className="muted">Safari en de beginscherm-app kunnen aparte opslag hebben. Exporteer in de oude omgeving en importeer hier. Bestaande shiften blijven behouden.</p><label className="secondary file-label">Back-up terugzetten<input type="file" accept=".json,application/json" onChange={async e=>{const file=e.target.files?.[0];e.target.value="";if(!file)return;try{if(file.size>5000000)throw Error("Bestand te groot");const raw=await file.text();parseState(raw);mergeBackup(s,raw);setPending(raw);setMsg("Backup gecontroleerd. Bevestig om ontbrekende gegevens toe te voegen.")}catch(err){setPending(null);setMsg(err instanceof Error?err.message:"Ongeldige backup")}}}/></label>{pending&&<div className="row"><button className="smallbtn" onClick={()=>{setPending(null);setMsg("Import geannuleerd.")}}>Annuleer</button><button className="secondary" onClick={()=>{let problem="";const ok=mutate(x=>{try{return mergeBackup(x,pending)}catch(err){problem=err instanceof Error?err.message:"Importconflict";return x}});setMsg(problem||(ok?"Backup toegevoegd. Bestaande gegevens behouden.":"Import mislukt."));if(ok&&!problem)setPending(null)}}>Gegevens toevoegen</button></div>}</div><p className="muted version-line">{offline}</p></>}
+ {page==='data'&&<>{'wakeLock' in navigator&&<label className="row wake-option"><span>Scherm aan tijdens je pauze{keepAwake&&s.active&&!awake?' · niet actief':''}</span><input type="checkbox" role="switch" className="setting-switch" checked={keepAwake} onChange={e=>setKeepAwake(e.target.checked)}/></label>}<div className="settings-actions"><button className="secondary" onClick={()=>exportData(s)}>Back-up maken (JSON)</button><button className="secondary" onClick={()=>{try{const raw=localStorage.getItem(BACKUP_KEY);if(!raw){setMsg("Nog geen vorige versie opgeslagen.");return;}const url=URL.createObjectURL(new Blob([raw],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="break-vorige-versie.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch{setMsg("Backup niet beschikbaar.")}}}>Vorige back-up downloaden</button></div><div className="import-area"><h3>Gegevens overzetten</h3><p className="muted">Safari en de beginscherm-app kunnen aparte opslag hebben. Exporteer in de oude omgeving en importeer hier. Bestaande shiften blijven behouden.</p><label className="secondary file-label">Back-up terugzetten<input type="file" accept=".json,application/json" onChange={async e=>{const file=e.target.files?.[0];e.target.value="";if(!file)return;try{if(file.size>5000000)throw Error("Bestand te groot");const raw=await file.text();parseState(raw);mergeBackup(s,raw);setPending(raw);setMsg("Backup gecontroleerd. Bevestig om ontbrekende gegevens toe te voegen.")}catch(err){setPending(null);setMsg(err instanceof Error?err.message:"Ongeldige backup")}}}/></label>{pending&&<div className="row"><button className="smallbtn" onClick={()=>{setPending(null);setMsg("Import geannuleerd.")}}>Annuleer</button><button className="secondary" onClick={()=>{let problem="";const ok=mutate(x=>{try{return mergeBackup(x,pending)}catch(err){problem=err instanceof Error?err.message:"Importconflict";return x}});setMsg(problem||(ok?"Backup toegevoegd. Bestaande gegevens behouden.":"Import mislukt."));if(ok&&!problem)setPending(null)}}>Gegevens toevoegen</button></div>}</div><p className="muted version-line">{offline}</p><button type="button" className="settings-link" onClick={()=>navigate('privacy')}>Privacy <Icon name="right"/></button></>}
+ {page==='privacy'&&<PrivacyDetails/>}
  {msg&&<p className="muted settings-feedback" role="status">{msg}</p>}
  </Sheet>}
 type Tab='today'|'shifts'|'insights';
@@ -788,4 +830,7 @@ function App(){
 const root=createRoot(document.getElementById('root')!);
 if(location.hostname==='polish.jordy.beer'&&new URLSearchParams(location.search).has('pushtest')){
  root.render(<Suspense fallback={<p role="status">Pushtest laden…</p>}><PushTestPage/></Suspense>);
-}else root.render(<App/>);
+}else{
+ root.render(<App/>);
+ startVisitCounting();
+}
